@@ -1154,7 +1154,7 @@ function update(dt) {
   for (const s of swarms) for (const m of s.members) {
     if (!m.alive) continue;
     if (m.spawnGrace > 0) { m.spawnGrace -= dt; continue; } // [G] split newborns are briefly harmless and untargetable
-    if (player.auraTimer > 0) {
+    if (false && player.auraTimer > 0) { // [C2] passive Attack Aura no longer damages or kills slimes (contact/proximity must be harmless)
       const d = Math.hypot(m.cx - player.cx, (m.y + m.h / 2) - player.cy);
       if (d < auraR) {
         m.auraAcc = (m.auraAcc || 0) + dt;
@@ -1165,7 +1165,7 @@ function update(dt) {
     if (player.dashing) { if (window.DamageNumbers) DamageNumbers.spawn(m.cx, m.y, m.hp, { big: true }); /* [B] */ killEnemy(m); continue; }
     // [C] deliberate stomp only: player falling, and the player's feet were above this slime's top last frame
     // [C] (a slime pouncing or walking into a standing player no longer counts as a stomp)
-    const stomp = prevVy > 80 && player.vy > 0 && prevFeet <= (m.prevTop ?? m.y) + 2 && (player.y + player.h) - m.y < 22; // [C]
+    const stomp = false; // [C2] stomp removed: jumping or landing on, past or off a slime never damages it (no bounce either)
     if (stomp) {
       m.hp -= 1; m.hitFlash = 0.15;
       if (window.DamageNumbers) DamageNumbers.spawn(m.cx, m.y, 1); // [B]
@@ -1572,7 +1572,7 @@ function drawMenu(dead) {
     ? 'Touch: left side = joystick to run   JUMP / DASH / ATTACK buttons on the right   Tap a card to buy'
     : 'Move: A/D or Arrows   Jump: Space/W/Up   Dash: Shift/K   Attack: J/X or click   Swap weapon: Q   Drop: S/Down   Buy: 1-4';
   text(ctl, VW / 2, 410, 15, '#eee', 'center');
-  text('Reach the green EXIT door to clear a floor. Stomp slimes, dash through them, or use weapons.', VW / 2, 436, 15, '#bbb', 'center');
+  text('Reach the green EXIT door to clear a floor. Dash through slimes or hit them with your weapons.', VW / 2, 436, 15, '#bbb', 'center'); // [C2]
   if (!touchMode) text('Gamepad: stick run, A jump, B/X dash, Y attack, LB/RB swap weapon', VW / 2, 492, 13, '#999', 'center');
   text('Power-ups: Vitality Gem (stat)  -  Double Jump (ability)  -  Swift Boots & Attack Aura (timed buffs)', VW / 2, 460, 15, '#bbb', 'center');
   text('Weapons: Saw Blade (thrown, returns to hand)  -  Bomb (thrown, arcs forward). Keep both; the newest pickup is active.', VW / 2, 478, 14, '#bbb', 'center');
