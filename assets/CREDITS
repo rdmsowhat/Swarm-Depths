@@ -1,0 +1,35 @@
+Asset credits - Swarm Depths
+
+Pack:    Kenney - New Platformer Pack (1.1)
+Author:  Kenney (www.kenney.nl)
+Source:  https://kenney.nl/assets/new-platformer-pack
+License: Creative Commons Zero (CC0 1.0) - public domain, free for personal,
+         educational and commercial use. Credit appreciated but not required.
+         License text: assets/LICENSE-kenney-new-platformer-pack.txt
+         (http://creativecommons.org/publicdomain/zero/1.0/)
+
+Used from this pack:
+  assets/player/   character_green_* (player: idle, walk, jump, hit)
+  assets/enemies/  slime_normal_* (swarm enemies), plus spare slime_spike_* and mouse_*
+  assets/tiles/    terrain_stone_* (ground and platforms), door_*, torch_*, spikes,
+                   gem_red / gem_blue / gem_yellow, star, heart, coin_gold (power-ups and HUD)
+  assets/bg/       background_solid_dirt (cave backdrop texture)
+
+No other asset packs are used. If an image file is missing, the game draws a simple
+fallback shape instead, so it still runs.
+
+Weapon art, also from Kenney - New Platformer Pack (CC0):
+  assets/tiles/saw.png          Saw Blade pickup and head icon
+  assets/enemies/saw_a.png      spinning saw shown during the melee slash (saw_b.png spare)
+  assets/tiles/bomb.png         Bomb pickup and head icon
+  assets/tiles/bomb_active.png  thrown bomb projectile
+  The slash arc is drawn in code.
+
+Sound effects [X]:
+  assets/sfx/slime_death.ogg / .mp3   "squish_06" from "Squish Sounds Effects" by EZduzziteh
+                                      https://opengameart.org/content/squish-sounds-effects
+                                      License: CC0 1.0 (public domain). Slime death squelch.
+  assets/sfx/slime_split.ogg / .mp3   "pop8" from "Pop sounds" (poppy bubble sound effects) by EZduzziteh
+                                      https://opengameart.org/content/pop-sounds-0
+                                      License: CC0 1.0 (public domain). Bubble pop when a slime splits.
+  Both converted/level-adjusted with ffmpeg (ogg + mp3 for phones). Credit appreciated, not required.
