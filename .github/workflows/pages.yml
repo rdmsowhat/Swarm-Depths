@@ -25,6 +25,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Set Pages build type to workflow
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -42,7 +43,10 @@ jobs:
           fi
 
       - name: Configure Pages
+        continue-on-error: true
         uses: actions/configure-pages@v5
+        with:
+          enablement: true
 
       - name: Assemble site
         run: |
