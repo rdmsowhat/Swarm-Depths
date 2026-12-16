@@ -1533,7 +1533,7 @@ function drawTouchControls() {
 }
 
 function drawUpgradeShop(top) {
-  text('Shards: ' + meta.shards, VW / 2, top, 22, '#ffe27a', 'center', true);
+  text('Gold: ' + meta.shards, VW / 2, top, 22, '#ffe27a', 'center', true); // [G]
   text('Permanent upgrades (kept between runs)', VW / 2, top + 26, 15, '#ccc', 'center');
   const w = 200, h = 92, gap = 16;
   const total = UPGRADES.length * w + (UPGRADES.length - 1) * gap;
@@ -1558,12 +1558,12 @@ function drawMenu(dead) {
   if (!dead) {
     text('SWARM DEPTHS', VW / 2, 90, 60, '#ffe27a', 'center', true);
     text('A side-scrolling roguelike', VW / 2, 122, 20, '#ddd', 'center');
-    if (lastSummary && lastSummary.victory) text('Back from the Depths after ' + lastSummary.floor + ' floors  -  earned ' + lastSummary.earned + ' shards. Prepare for the next run.', VW / 2, 146, 15, '#9dffbe', 'center'); // [L]
+    if (lastSummary && lastSummary.victory) text('Back from the Depths after ' + lastSummary.floor + ' floors  -  earned ' + lastSummary.earned + ' gold. Prepare for the next run.', VW / 2, 146, 15, '#9dffbe', 'center'); // [L] // [G]
   } else {
     const won = !!(lastSummary && lastSummary.victory); // [M]
     text(won ? 'DEPTHS CLEARED!' : 'YOU DIED', VW / 2, 80, 56, won ? '#9dffbe' : '#ff5d6c', 'center', true); // [M]
-    if (lastSummary) text((won ? 'Cleared all ' + lastSummary.floor + ' floors' : 'Reached floor ' + lastSummary.floor) + '   Kills ' + lastSummary.kills + '   Earned ' + lastSummary.earned + ' shards', VW / 2, 112, 20, '#fff', 'center'); // [M]
-    text(won ? 'You escaped the Swarm Depths. Shards and upgrades carry on.' : 'Permadeath: the run is over, but shards and upgrades carry on.', VW / 2, 138, 15, '#ccc', 'center'); // [M]
+    if (lastSummary) text((won ? 'Cleared all ' + lastSummary.floor + ' floors' : 'Reached floor ' + lastSummary.floor) + '   Kills ' + lastSummary.kills + '   Earned ' + lastSummary.earned + ' gold', VW / 2, 112, 20, '#fff', 'center'); // [M] // [G]
+    text(won ? 'You escaped the Swarm Depths. Gold and upgrades carry on.' : 'Permadeath: the run is over, but gold and upgrades carry on.', VW / 2, 138, 15, '#ccc', 'center'); // [M] // [G]
   }
   drawUpgradeShop(dead ? 170 : (lastSummary && lastSummary.victory ? 172 : 160)); // [L]
   const label = dead ? 'NEW RUN' : 'START RUN';
