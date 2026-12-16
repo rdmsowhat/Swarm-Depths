@@ -33,3 +33,41 @@ Sound effects [X]:
                                       https://opengameart.org/content/pop-sounds-0
                                       License: CC0 1.0 (public domain). Bubble pop when a slime splits.
   Both converted/level-adjusted with ffmpeg (ogg + mp3 for phones). Credit appreciated, not required.
+
+Sound effects [X2]:
+  assets/sfx/bomb_boom.ogg / .mp3     "bang_07" from "25 CC0 bang / firework SFX" by rubberduck
+                                      https://opengameart.org/content/25-cc0-bang-firework-sfx
+                                      License: CC0 1.0 (public domain). Bomb detonation boom.
+  assets/sfx/saw_whoosh.ogg / .mp3    "knifeSlice" from "RPG Audio" by Kenney (www.kenney.nl)
+                                      https://kenney.nl/assets/rpg-audio
+                                      License: CC0 1.0 (public domain). Saw Blade throw whoosh.
+  Both trimmed, faded out and level-adjusted with ffmpeg (ogg + mp3 for phones). Credit appreciated, not required.
+
+Music [S]:
+  assets/music/slay-the-evil.ogg / .m4a   "8-bit - Slay The Evil" by HydroGene
+                                      https://opengameart.org/content/8-bit-slay-the-evil
+                                      License: CC0 1.0 (public domain). Start menu and floors 1-4.
+  assets/music/fast-fight.ogg / .m4a    "Fast fight / battle music (looped)" by Ville Nousiainen (Xythe),
+                                      looped by XCVG
+                                      https://opengameart.org/content/fast-fight-battle-music-looped
+                                      License: CC0 1.0 (public domain). Floors 5-8.
+  assets/music/boss-fight-2.ogg / .m4a  "Boss Fight 2" by Ansimuz
+                                      https://opengameart.org/content/boss-fight-2
+                                      License: CC0 1.0 (public domain). Floors 9-12.
+  Converted and loudness-matched to the lo-fi loops with ffmpeg (ogg Vorbis + m4a AAC for phones).
+
+  Bundled lo-fi loop (hub only, reserved for the future village hub):
+  assets/music/poor-but-happy.ogg / .m4a  "Poor, But Happy" (track 01) by HoliznaCC0 (Holizna)
+                                      from "Happy Lo-Fi (Lofi Collection)"
+                                      https://opengameart.org/content/happy-lo-fi-lofi-collection
+                                      License: CC0 1.0 (public domain). Credit not required.
+                                      Trimmed to a seamless 20-bar loop (90 BPM) with ffmpeg,
+                                      ogg Vorbis + m4a AAC for phones.
+
+Slime idle frames [ANIM]:
+  assets/enemies/slime_normal_idle_a.png  taller, narrower stretch pose
+  assets/enemies/slime_normal_idle_b.png  rest pose (copy of slime_normal_rest.png)
+  assets/enemies/slime_normal_idle_c.png  wider, shorter squash pose with eyes closed (blink)
+  Derived from slime_normal_rest.png, Kenney - New Platformer Pack (CC0 1.0),
+  https://kenney.nl/assets/new-platformer-pack . Made for Swarm Depths by rescaling the
+  rest sprite around its feet baseline (nearest-neighbour) and redrawing the eyes as a blink.

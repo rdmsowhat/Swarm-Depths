@@ -325,11 +325,12 @@ function overlap(a, b) { return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y 
 // ---------------------------------------------------------------- player
 const GRAVITY = 2100, MAX_FALL = 1100, RUN_SPEED = 250;
 const JUMP_VEL = -760, JUMP_CUT = -300;
+const PLAYER_SCALE = 1.12; // [P] player sprite/hitbox scale (was 1.0: 30x46 hitbox, 64px sprite)
 
 class Player {
   constructor(x, feetY, meta) {
-    this.w = 30; this.h = 46;
-    this.x = x; this.y = feetY - this.h;
+    this.w = 30 * PLAYER_SCALE; this.h = 46 * PLAYER_SCALE; // [P] player drawn +12%, hitbox scaled to match
+    this.x = x + 15 - this.w / 2; this.y = feetY - this.h; // [P] keep the old horizontal center and the feet anchored
     this.vx = 0; this.vy = 0; this.onGround = false; this.facing = 1;
     this.maxHp = 100 + (meta.vitality || 0) * 20; // [C] 100 HP start, +20 per Vitality level (meta stores levels, old saves OK)
     this.hp = this.maxHp;
@@ -511,6 +512,7 @@ class Swarm {
       m.hitFlash = Math.max(0, m.hitFlash - dt);
       m.touchCd = Math.max(0, m.touchCd - dt);
       if (m.daze > 0) { // [B] dazed by a bomb: no chase, pounce, hop or steering; friction + gravity only
+        m.pouncing = false; // [C] a dazed slime is not attacking
         m.daze = Math.max(0, m.daze - dt);
         if (m.onGround) m.vx -= m.vx * Math.min(1, dt * 6);
         m.vy = Math.min(MAX_FALL, m.vy + GRAVITY * dt);
@@ -546,6 +548,7 @@ class Swarm {
             m.vx = Math.sign(player.cx - m.cx || 1) * m.beh.pounceVx; // [F] // [M]
             m.leapCd = m.beh.pounceCdMin + Math.random() * m.beh.pounceCdRand; // [F] // [M]
             m.onGround = false;
+            m.pouncing = true; // [C] pounce/lunge launched: this slime is now attacking until it lands
           }
         }
       } else {
@@ -558,6 +561,7 @@ class Swarm {
         const d = m.cx - o.cx;
         if (Math.abs(d) < 30 && Math.abs(m.y - o.y) < 30) m.vx += (d >= 0 ? 1 : -1) * 90 * dt * 8;
       }
+      if (window.SlimeAnim) SlimeAnim.patrol(m, dt, level, chasing, groundAhead); // [ANIM-PATROL] lazy wander while not alert
       m.vy = Math.min(MAX_FALL, m.vy + GRAVITY * dt);
       const blocked = moveX(m, m.vx * dt, level);
       if (blocked) {
@@ -566,6 +570,7 @@ class Swarm {
       }
       const hit = moveY(m, m.vy * dt, level, false);
       if (hit) m.vy = 0;
+      if (m.onGround) m.pouncing = false; // [C] pounce ends on landing
       if (m.y > level.pixelH + 80) m.alive = false;
     });
   }
@@ -747,6 +752,7 @@ function startRun(seed) {
   if (window.ItemDrops) ItemDrops.reset(); // [H] item drops
   loadFloor(true);
   state = 'play';
+  if (window.Music) Music.runStart(floor); // [S] music: title track -> this floor's battle track
 }
 function loadFloor(freshPlayer) {
   level = new Level(runSeed, floor);
@@ -772,6 +778,7 @@ function endRun(victory) {
   saveMeta();
   lastSummary = { earned, floor, kills: runKills, victory };
   state = victory ? 'menu' : 'dead'; // [L] floor 12 clear loops back to the title screen (stand-in hub), no win screen
+  if (window.Music) Music.title(); // [S] music: death / floor 12 clear -> title track
 }
 function buyUpgrade(i) {
   const u = UPGRADES[i];
@@ -813,20 +820,22 @@ function updateWeapons(dt, inp) {
   const p = player;
   if (!p.alive) return;
   if (inp.swapPressed && p.switchWeapon()) showMessage('Switched to ' + WEAPONS[p.weapon].name);
-  if (inp.attackPressed && p.weapon && p.attackCd <= 0) {
+  if (inp.aimShot && window.AimHold) AimHold.beginShot(inp.aimShot); // [AIM] aimed release carries its direction
+  if ((inp.attackPressed || inp.aimShot) && p.weapon && p.attackCd <= 0) { // [AIM]
     p.attacks++;
     p.attackCd = WEAPONS[p.weapon].cooldown;
     if (p.weapon === 'blade') {
       // [A] saw-throw: start the wind-up; the saw leaves the hand when it ends.
       // While the saw is out (or winding up) it cannot be thrown again.
-      if (!saw) { saw = { phase: 'windup', t: SAW_WINDUP, dir: p.facing, spin: 0, hit: false, trail: [] }; p.sawWindup = SAW_WINDUP; }
+      if (!saw) { saw = { phase: 'windup', t: SAW_WINDUP, dir: p.facing, spin: 0, hit: false, trail: [], aim: (inp.aimShot && inp.aimShot.aim) || null }; p.sawWindup = SAW_WINDUP; } // [AIM] aim vector or null (forward)
       else p.attackCd = 0;
     } else {
       // [E] bomb throw: start a wind-up (same length as the saw); the bomb leaves the hand when it ends.
-      if (!(p.bombWindup > 0)) { p.bombWindup = BOMB_WINDUP; p.bombDir = p.facing; }
+      if (!(p.bombWindup > 0)) { p.bombWindup = BOMB_WINDUP; p.bombDir = p.facing; p.bombAim = (inp.aimShot && inp.aimShot.aim) || null; } // [AIM]
       else p.attackCd = 0;
     }
   }
+  if (window.AimHold) AimHold.endShot(); // [AIM]
   updateSaw(dt); // [A] saw-throw
   // thrown bombs
   // [E] bomb throw -----------------------------------------------------
@@ -835,6 +844,13 @@ function updateWeapons(dt, inp) {
     p.bombWindup = Math.max(0, p.bombWindup - dt);
     if (p.bombWindup === 0) {
       const dir = p.bombDir || p.facing;
+      if (p.bombAim) { // [AIM] aimed bomb: launch speed (|BOMB_VX|,|BOMB_VY|) along the aim vector, same gravity/arc
+        const ba = p.bombAim, bspd = Math.hypot(BOMB_VX, BOMB_VY), boff = Math.max(p.w, 24) * 0.5;
+        const bdir = Math.abs(ba.x) > 0.05 ? (ba.x > 0 ? 1 : -1) : dir;
+        projectiles.push({ x: p.cx + ba.x * boff - 11, y: p.cy + ba.y * boff - 11, w: 22, h: 22,
+          vx: ba.x * bspd + p.vx * 0.3, vy: ba.y * bspd, dir: bdir, spin: 0, alive: true, fuse: 2.2 });
+        p.bombAim = null;
+      } else // [AIM]
       projectiles.push({ x: p.cx + dir * 16 - 11, y: p.y + p.h * 0.5 - 14, w: 22, h: 22,
         vx: dir * BOMB_VX + p.vx * 0.3, vy: BOMB_VY, dir, spin: 0, alive: true, fuse: 2.2 });
       p.throwTimer = 0.5; // hides the hand bomb briefly; a fresh one shows once the 0.6 s cooldown ends
@@ -890,6 +906,7 @@ const BOMB_BLAST_R = 1.75 * TILE; // area-damage radius
 const BOMB_DMG = 2;        // direct-hit-level damage across the blast
 let explosions = [];
 function explodeBomb(cx, cy) {
+  if (window.SFX) SFX.play('bombBoom'); // [X2] boom on every bomb detonation
   explosions.push({ x: cx, y: cy, t: 0, life: 0.38 });
   spawnParticles(cx, cy, '#ffb347', 18);
   spawnParticles(cx, cy, '#ff6a2a', 14);
@@ -951,8 +968,16 @@ function updateSaw(dt) {
     saw.t -= dt;
     if (saw.t <= 0) {
       const dir = saw.dir;
+      const sa = saw.aim; // [AIM]
       saw = { phase: 'out', dir, x: p.cx + dir * 16 - 14, y: p.y + p.h * 0.5 - 14, w: 28, h: 28,
               spin: 0, traveled: 0, hit: false, trail: [] };
+      if (sa) { // [AIM] aimed saw: leaves the hand along the aim vector
+        saw.ax = sa.x; saw.ay = sa.y; saw.aimed = true;
+        saw.dir = Math.abs(sa.x) > 0.05 ? (sa.x > 0 ? 1 : -1) : dir;
+        const soff = Math.max(p.w, 24) * 0.5;
+        saw.x = p.cx + sa.x * soff - 14; saw.y = p.cy + sa.y * soff - 14;
+      }
+      if (window.SFX) SFX.play('sawWhoosh'); // [X2] whoosh when the saw leaves the hand (throw only, not the return)
     }
     return;
   }
@@ -961,12 +986,16 @@ function updateSaw(dt) {
   if (saw.trail.length > 7) saw.trail.shift();
   if (saw.phase === 'out') {
     const step = SAW_SPEED * dt;
+    const aimMove = !!(saw.aimed && window.AimHold); // [AIM]
+    if (aimMove) { if (AimHold.moveSaw(saw, step, sawHitsWall) === 'wall') saw.aimWall = true; } // [AIM] diagonal travel in small substeps, stops at walls
+    else { // [AIM]
     saw.x += saw.dir * step;
     saw.traveled += step;
+    } // [AIM]
     if (!saw.hit) {
       for (const s of swarms) for (const m of s.members) {
         if (m.alive && overlap(saw, m)) {
-          damageEnemy(m, 2, saw.dir); // first slime only
+          damageEnemy(m, 2, saw.aimed ? (Math.sign(saw.ax) || saw.dir) : saw.dir); // first slime only // [AIM]
           saw.hit = true;
           saw.phase = 'return';
           spawnParticles(saw.x + saw.w / 2, saw.y + saw.h / 2, '#ffffff', 6);
@@ -974,8 +1003,8 @@ function updateSaw(dt) {
         }
       }
     }
-    if (saw.phase === 'out' && (sawHitsWall(saw) || saw.traveled >= SAW_RANGE || saw.x < -40 || saw.x > level.pixelW + 40)) {
-      if (sawHitsWall(saw)) saw.x -= saw.dir * step;
+    if (saw.phase === 'out' && (saw.aimWall || sawHitsWall(saw) || saw.traveled >= SAW_RANGE || saw.x < -40 || saw.x > level.pixelW + 40 || saw.y < -80 || saw.y > level.pixelH + 80)) { // [AIM] vertical exits
+      if (sawHitsWall(saw) && !saw.aimed) saw.x -= saw.dir * step; // [AIM] aimed saw already backed out in moveSaw
       saw.phase = 'return';
     }
   } else if (saw.phase === 'return') {
@@ -1027,6 +1056,7 @@ function killEnemy(m) {
   if (window.ItemDrops) ItemDrops.roll(child ? ((mdef.drops || {}).childItemSource || 'slime_child') : ((mdef.drops || {}).itemSource || 'slime'), floor, m.cx, m.y + m.h); // [H] item drops (no-op while disabled) // [M]
   if (!child) splitSlime(m); // [G]
   if (window.SFX) SFX.play('slimeDeath'); // [X] squish on every slime kill (full-size, blitz, split children); pit falls skip killEnemy
+  if (window.SlimeAnim) SlimeAnim.onDeath(m); // [ANIM] death squash corpse (visual only)
 }
 
 // [G] slime split: a full-size slime killed through killEnemy (saw, bomb, stomp, dash,
@@ -1070,7 +1100,9 @@ function gatherInput() {
   mouseAttack = false;
   const down = !!(keys['ArrowDown'] || keys['s'] || gp.down || touch.down);
   touch.jumpPressed = false; touch.dashPressed = false; touch.attackPressed = false; touch.swapPressed = false;
-  return { move, jumpPressed, jumpHeld, dashPressed, down, attackPressed, swapPressed };
+  const inp = { move, jumpPressed, jumpHeld, dashPressed, down, attackPressed, swapPressed };
+  if (window.AimHold) { inp.aimShot = AimHold.filterInput(inp); if (inp.aimShot) inp.attackPressed = false; } // [AIM] hold-to-aim: taps/aimed releases arrive as inp.aimShot
+  return inp;
 }
 
 function update(dt) {
@@ -1096,6 +1128,8 @@ function update(dt) {
   const inp = gatherInput();
   consume('Enter'); pressed.start = false;
   const prevVy = player.vy;
+  const prevFeet = player.y + player.h; // [C] feet position at end of previous frame (stomp check)
+  for (const s of swarms) for (const m of s.members) m.prevTop = m.y; // [C] slime tops at end of previous frame
   player.update(dt, level, inp);
   updateWeapons(dt, inp);
 
@@ -1129,7 +1163,9 @@ function update(dt) {
     }
     if (!overlap(player, m)) continue;
     if (player.dashing) { if (window.DamageNumbers) DamageNumbers.spawn(m.cx, m.y, m.hp, { big: true }); /* [B] */ killEnemy(m); continue; }
-    const stomp = prevVy > 80 && (player.y + player.h) - m.y < 22;
+    // [C] deliberate stomp only: player falling, and the player's feet were above this slime's top last frame
+    // [C] (a slime pouncing or walking into a standing player no longer counts as a stomp)
+    const stomp = prevVy > 80 && player.vy > 0 && prevFeet <= (m.prevTop ?? m.y) + 2 && (player.y + player.h) - m.y < 22; // [C]
     if (stomp) {
       m.hp -= 1; m.hitFlash = 0.15;
       if (window.DamageNumbers) DamageNumbers.spawn(m.cx, m.y, 1); // [B]
@@ -1137,7 +1173,8 @@ function update(dt) {
       player.vy = -520; player.airJumps = player.hasDoubleJump ? 1 : 0;
       continue;
     }
-    if (m.touchCd <= 0 && !(m.daze > 0)) { // [B] dazed slimes deal no contact damage
+    // [C] no passive contact damage: standing/walking/overlapping slimes do nothing; only a slime mid-pounce hurts the player
+    if (m.pouncing && m.touchCd <= 0 && !(m.daze > 0)) { // [B] dazed slimes deal no contact damage // [C] pounce-only
       if (player.hurt(m.contactDmg || 20, player.cx < m.cx ? -1 : 1)) /* [G] children 10 */ { shake = 0.25; m.touchCd = ((m.def && m.def.stats) || {}).touchCooldown ?? 0.8; } // [M] // [C] slime contact/leap: 1 heart = 20 HP
     }
   }
@@ -1157,6 +1194,7 @@ function update(dt) {
     loadFloor(false);
     if (window.ItemDrops) ItemDrops.roll('floor_clear', floor - 1, player.cx, player.y + player.h); // [H] optional floor-clear drop, placed at the next floor's start
     showMessage('Floor cleared! Entering floor ' + floor);
+    if (window.Music) Music.floor(floor); // [S] music: switch track only if this floor uses a different one
   }
 
   // camera follows horizontally (and vertically a little)
@@ -1282,6 +1320,7 @@ function drawLevel() {
 }
 
 function drawEnemies() {
+  if (window.SlimeAnim) { SlimeAnim.drawEnemies(ctx, swarms, camX, camY, VW, drawDazeStars); return; } // [ANIM] animated slimes (idle loop, walk bob, death corpses)
   for (const s of swarms) for (const m of s.members) {
     if (!m.alive) continue;
     const x = m.x - camX, y = m.y - camY;
@@ -1338,7 +1377,7 @@ function drawPlayer() {
   if (p.dashing) {
     for (let i = 1; i <= 3; i++) {
       ctx.globalAlpha = 0.25 / i * 2;
-      drawImg('p_jump', x + p.w / 2 - 32 - p.dashDir * i * 14, y + p.h - 60, 64, 64, p.facing < 0);
+      drawImg('p_jump', x + p.w / 2 - 32 * PLAYER_SCALE - p.dashDir * i * 14 * PLAYER_SCALE, y + p.h - 60 * PLAYER_SCALE, 64 * PLAYER_SCALE, 64 * PLAYER_SCALE, p.facing < 0); // [P] dash trail scaled
     }
     ctx.globalAlpha = 1;
   }
@@ -1346,20 +1385,21 @@ function drawPlayer() {
   if (!p.onGround) key = 'p_jump';
   else if (Math.abs(p.vx) > 20) key = Math.floor(p.anim) % 2 ? 'p_walk_a' : 'p_walk_b';
   if (p.invuln > 0 && Math.floor(p.invuln * 12) % 2 === 0) key = 'p_hit';
-  const size = 64;
+  const size = 64 * PLAYER_SCALE; // [P] sprite +12%
   if (p.invuln > 0) ctx.globalAlpha = 0.7;
-  if (!drawImg(key, x + p.w / 2 - size / 2, y + p.h - size + 4, size, size, p.facing < 0)) {
+  if (!drawImg(key, x + p.w / 2 - size / 2, y + p.h - size + 4 * PLAYER_SCALE, size, size, p.facing < 0)) { // [P]
     ctx.fillStyle = '#7ad36a'; ctx.fillRect(x, y, p.w, p.h);
   }
   ctx.globalAlpha = 1;
-  if (p.speedBuff > 0) { ctx.strokeStyle = 'rgba(80,180,255,0.7)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.ellipse(x + p.w / 2, y + p.h + 2, 22, 5, 0, 0, Math.PI * 2); ctx.stroke(); }
+  if (p.speedBuff > 0) { ctx.strokeStyle = 'rgba(80,180,255,0.7)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.ellipse(x + p.w / 2, y + p.h + 2 * PLAYER_SCALE, 22 * PLAYER_SCALE, 5 * PLAYER_SCALE, 0, 0, Math.PI * 2); ctx.stroke(); } // [P]
   drawPowerupCues(p, x, y, size);
 }
 
 // Visual cues on the character for active power-ups
 function drawPowerupCues(p, x, y, size) {
   const t = performance.now() / 1000;
-  const cx = x + p.w / 2, top = y + p.h - size + 4;
+  const PS = PLAYER_SCALE; // [P] scale cues anchored to the sprite
+  const cx = x + p.w / 2, top = y + p.h - size + 4 * PS; // [P]
   // Swift Boots: blue tint over the sprite + speed streaks behind when moving
   if (p.speedBuff > 0) {
     ctx.save(); ctx.globalAlpha = 0.35; ctx.globalCompositeOperation = 'lighter';
@@ -1369,8 +1409,8 @@ function drawPowerupCues(p, x, y, size) {
     if (Math.abs(p.vx) > 40) {
       ctx.strokeStyle = 'rgba(110,200,255,0.75)'; ctx.lineWidth = 3;
       for (let i = 0; i < 3; i++) {
-        const sy = y + 10 + i * 14, sx = cx - Math.sign(p.vx) * (24 + ((t * 300 + i * 17) % 20));
-        ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(sx - Math.sign(p.vx) * 22, sy); ctx.stroke();
+        const sy = y + p.h - (36 - i * 14) * PS, sx = cx - Math.sign(p.vx) * (24 + ((t * 300 + i * 17) % 20)) * PS; // [P] anchored from the feet
+        ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(sx - Math.sign(p.vx) * 22 * PS, sy); ctx.stroke(); // [P]
       }
     }
   }
@@ -1378,13 +1418,13 @@ function drawPowerupCues(p, x, y, size) {
   if (p.hasDoubleJump && p.airJumps > 0 && !p.onGround) {
     ctx.fillStyle = 'rgba(255,216,77,0.8)';
     for (const side of [-1, 1]) {
-      ctx.beginPath(); ctx.ellipse(cx + side * 20, y + p.h * 0.45, 12, 6, side * -0.5, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(cx + side * 20 * PS, y + p.h - p.h / PS * 0.55, 12 * PS, 6 * PS, side * -0.5, 0, Math.PI * 2); ctx.fill(); // [P]
     }
   }
   // Vitality: short red glow right after pickup
   if (p.vitalFlash > 0) {
     ctx.save(); ctx.globalAlpha = Math.min(1, p.vitalFlash) * 0.3; ctx.fillStyle = '#ff4d5e';
-    ctx.beginPath(); ctx.arc(cx, y + p.h / 2, 34, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+    ctx.beginPath(); ctx.arc(cx, y + p.h / 2, 34 * PS, 0, Math.PI * 2); ctx.fill(); ctx.restore(); // [P]
   }
   // Active weapon held in the character's front hand (no icon, no ring).
   // Only the active weapon is shown; switching swaps the sprite in hand.
@@ -1392,19 +1432,21 @@ function drawPowerupCues(p, x, y, size) {
       && !(p.weapon === 'blade' && !sawInHand())) { // [A] saw-throw: hand empty while saw is out
     const f = p.facing < 0 ? -1 : 1;
     const isBlade = p.weapon === 'blade';
-    const ws = isBlade ? 24 : 22;
+    const ws = (isBlade ? 24 : 22) * PS; // [P] held weapon scaled with the sprite
     const windup = isBlade && saw && saw.phase === 'windup' ? 1 - Math.max(0, saw.t) / SAW_WINDUP : 0; // [A] saw-throw
-    const hx = cx + f * 17 - f * 16 * windup, hy = y + p.h * 0.58 + (p.onGround && Math.abs(p.vx) > 20 ? Math.sin(t * 18) * 1.5 : 0);
+    const hx = cx + f * 17 * PS - f * 16 * PS * windup, hy = y + p.h - p.h / PS * 0.42 + (p.onGround && Math.abs(p.vx) > 20 ? Math.sin(t * 18) * 1.5 * PS : 0); // [P] hand anchored from the feet
     const slashing = isBlade && p.slashTimer > 0;
     ctx.save();
     ctx.translate(hx, hy);
     // [E] bomb wind-up: pull the held bomb back, mirroring the saw's pull-back
     const bombWu = !isBlade && p.bombWindup > 0 ? 1 - p.bombWindup / BOMB_WINDUP : 0;
-    if (bombWu > 0) ctx.translate(-f * 16 * bombWu, 0);
+    if (bombWu > 0) ctx.translate(-f * 16 * PS * bombWu, 0); // [P]
     if (f < 0) ctx.scale(-1, 1);
     // blade tilts forward like it's gripped; spins while slashing. Bomb sits in the palm.
     ctx.rotate(isBlade ? (windup > 0 ? -0.35 + 1.4 * windup : -0.35) : 0.15); // [A] saw-throw: pull back on wind-up
     if (bombWu > 0) ctx.rotate(-1.4 * bombWu); // [E] bomb wind-up: tilt back like the saw
+    const aimD = window.AimHold ? AimHold.heldDir() : null; // [AIM] point the held weapon along the aim
+    if (aimD) { const base = isBlade ? -0.35 : 0.15; ctx.rotate((f < 0 ? Math.atan2(aimD.y, -aimD.x) : Math.atan2(aimD.y, aimD.x)) + (isBlade ? 0.35 : -0.15) ); }
     if (!drawImg(WEAPONS[p.weapon].img, -ws / 2, -ws / 2, ws, ws)) {
       ctx.fillStyle = WEAPONS[p.weapon].color; ctx.beginPath(); ctx.arc(0, 0, ws / 2 - 2, 0, Math.PI * 2); ctx.fill();
     }
@@ -1415,17 +1457,17 @@ function drawPowerupCues(p, x, y, size) {
   if (p.hasDoubleJump) icons.push(['star', null, '#ffd84d']);
   if (p.speedBuff > 0) icons.push(['gem_blue', p.speedBuff / 8, '#4db8ff']);
   if (p.auraTimer > 0) icons.push(['gem_yellow', p.auraTimer / 10, '#ffae3d']);
-  const s = 20, gap = 6, bob = Math.sin(t * 4) * 2;
+  const s = 20 * PS, gap = 6 * PS, bob = Math.sin(t * 4) * 2 * PS; // [P] head icons scaled
   let ix = cx - (icons.length * s + (icons.length - 1) * gap) / 2;
-  const iy = top - s - 4 + bob;
+  const iy = top - s - 4 * PS + bob; // [P]
   for (const [img, frac, col, active] of icons) {
-    ctx.fillStyle = 'rgba(0,0,0,0.45)'; ctx.beginPath(); ctx.arc(ix + s / 2, iy + s / 2, s / 2 + 3, 0, Math.PI * 2); ctx.fill();
-    if (active) { ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.arc(ix + s / 2, iy + s / 2, s / 2 + 3, 0, Math.PI * 2); ctx.stroke(); }
+    ctx.fillStyle = 'rgba(0,0,0,0.45)'; ctx.beginPath(); ctx.arc(ix + s / 2, iy + s / 2, s / 2 + 3 * PS, 0, Math.PI * 2); ctx.fill(); // [P]
+    if (active) { ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.arc(ix + s / 2, iy + s / 2, s / 2 + 3 * PS, 0, Math.PI * 2); ctx.stroke(); } // [P]
     if (frac !== null) {
       ctx.strokeStyle = col; ctx.lineWidth = 2.5; ctx.beginPath();
-      ctx.arc(ix + s / 2, iy + s / 2, s / 2 + 3, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * frac); ctx.stroke();
+      ctx.arc(ix + s / 2, iy + s / 2, s / 2 + 3 * PS, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * frac); ctx.stroke(); // [P]
     }
-    if (!drawImg(img, ix, iy, s, s)) { ctx.fillStyle = col; ctx.fillRect(ix + 4, iy + 4, s - 8, s - 8); }
+    if (!drawImg(img, ix, iy, s, s)) { ctx.fillStyle = col; ctx.fillRect(ix + 4 * PS, iy + 4 * PS, s - 8 * PS, s - 8 * PS); } // [P]
     ix += s + gap;
   }
 }
@@ -1536,6 +1578,7 @@ function drawMenu(dead) {
   text('Weapons: Saw Blade (thrown, returns to hand)  -  Bomb (thrown, arcs forward). Keep both; the newest pickup is active.', VW / 2, 478, 14, '#bbb', 'center');
   text('Runs: ' + meta.runs + '    Best floor: ' + meta.bestFloor + '    Total kills: ' + meta.totalKills, VW / 2, 511, 14, '#999', 'center');
   text('Art: Kenney - New Platformer Pack (CC0)', VW / 2, 526, 12, '#777', 'center');
+  text('Music by Ansimuz \u00b7 Xythe \u00b7 HydroGene', VW - 12, 532, 11, '#6f6a7a', 'right'); // [M2] music credits
 }
 
 function render() {
@@ -1551,6 +1594,7 @@ function render() {
   drawEnemies();
   drawPlayer();
   drawWeapons();
+  if (window.AimHold && state === 'play') AimHold.drawWorld(ctx); // [AIM] aim line / bomb arc preview
   for (const p of particles) { ctx.globalAlpha = Math.max(0, p.life * 1.5); ctx.fillStyle = p.color; ctx.fillRect(p.x - camX - 3, p.y - camY - 3, 6, 6); }
   ctx.globalAlpha = 1;
   for (const f of floaters) { ctx.globalAlpha = Math.min(1, f.life); text(f.text, f.x - camX, f.y - camY, 16, f.color, 'center', true); }
@@ -1560,6 +1604,7 @@ function render() {
   ctx.restore();
   drawHUD();
   drawTouchControls();
+  if (window.AimHold && state === 'play') AimHold.drawTouch(ctx); // [AIM] attack button as aim stick
 }
 
 // ---------------------------------------------------------------- loop
@@ -1567,6 +1612,7 @@ let last = performance.now();
 function frame(now) {
   let dt = Math.min(0.033, (now - last) / 1000);
   last = now;
+  if (window.AimHold) dt *= AimHold.timeScale(); // [AIM] subtle slow-mo (0.6x) while aiming
   // fixed substeps for stable physics
   const steps = 2;
   for (let i = 0; i < steps; i++) update(dt / steps);
@@ -1584,6 +1630,24 @@ if (window.MOBS) { // [M]
     }
   }
 }
+// [AIM] bind the hold-to-aim module to this game's internals
+if (window.AimHold) AimHold.bind({
+  canvas, VW, VH, toVirtual, touch, keys,
+  isTouch: () => touchMode,
+  playing: () => state === 'play',
+  player: () => player,
+  cam: () => ({ x: camX, y: camY }),
+  level: () => level,
+  solidAt: (wx, wy) => !!level && level.solid(Math.floor(wx / TILE), Math.floor(wy / TILE)),
+  bombBlocked: (bx, by) => { // bomb is 22x22 centred on (bx, by); walls, ground and platforms (falling) block it
+    if (!level) return false;
+    const x0 = bx - 11, y0 = by - 11;
+    const tx0 = Math.floor(x0 / TILE), tx1 = Math.floor((x0 + 21.99) / TILE), ty0 = Math.floor(y0 / TILE), ty1 = Math.floor((y0 + 21.99) / TILE);
+    for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) { const t = level.tile(tx, ty); if (t === SOLID || t === ONEWAY) return true; }
+    return false;
+  },
+  consts: () => ({ SAW_RANGE, BOMB_VX, BOMB_VY, BOMB_GRAVITY, BOMB_BLAST_R }),
+});
 loadAssets();
 resize();
 requestAnimationFrame(frame);
@@ -1601,12 +1665,14 @@ window.SwarmDepths = {
   get projectiles() { return projectiles; },
   get camY() { return camY; },
   startRun, buyUpgrade, enableTouch,
-  gotoFloor(n) { floor = Math.max(1, n | 0); loadFloor(false); state = 'play'; }, // [M] debug: jump to a floor
+  gotoFloor(n) { floor = Math.max(1, n | 0); loadFloor(false); state = 'play'; if (window.Music) Music.floor(floor); }, // [M] debug: jump to a floor // [S] music
   killEnemy, // [M] debug/testing
   get stageCount() { return window.STAGES ? STAGES.count : null; }, // [M]
   press(k) { pressed[k] = true; keys[k] = true; },
   release(k) { keys[k] = false; },
   step(dt) { update(dt); },
+  get aim() { return window.AimHold ? { aiming: AimHold.isAiming(), dir: AimHold.dir(), stats: Object.assign({}, AimHold.stats), held: AimHold.held && AimHold.held.src } : null; }, // [AIM]
+  get saw() { return saw; }, // [AIM]
   resetMeta() { meta = { shards: 0, vitality: 0, swiftness: 0, spring: 0, dash: 0, runs: 0, bestFloor: 0, totalKills: 0 }; saveMeta(); },
 };
 })();

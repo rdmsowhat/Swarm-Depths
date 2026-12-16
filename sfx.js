@@ -11,6 +11,8 @@
 const SOUNDS = { // [X]
   slimeDeath: { base: 'assets/sfx/slime_death', volume: 0.7 },
   slimeSplit: { base: 'assets/sfx/slime_split', volume: 0.6 },
+  bombBoom: { base: 'assets/sfx/bomb_boom', volume: 0.5 },    // [X2] bomb detonation boom (ducked under the squish spam)
+  sawWhoosh: { base: 'assets/sfx/saw_whoosh', volume: 0.6 },  // [X2] saw throw whoosh
 };
 const MAX_VOICES = 4;      // [X] per sound
 const PITCH_VAR = 0.06;    // [X] +/-6% playback rate

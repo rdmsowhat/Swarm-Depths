@@ -56,6 +56,7 @@ const SLIME_SPRITE = { // [M] Kenney slime frames
   rest: 'assets/enemies/slime_normal_rest.png',
   air: 'assets/enemies/slime_normal_rest.png',
   flat: 'assets/enemies/slime_normal_flat.png',
+  idle: ['assets/enemies/slime_normal_idle_a.png', 'assets/enemies/slime_normal_idle_b.png', 'assets/enemies/slime_normal_idle_c.png'], // [ANIM] idle loop frames (derived from rest)
   drawSize: 44,
 };
 const SLIME_SPLIT = { count: 2, size: 0.5, hp: 1, contactDamage: 10, shards: 0, gold: 0, hopVx: 130, hopVy: -300, grace: 0.3 }; // [G] values
@@ -64,7 +65,7 @@ const MOBS = {
   // ---------------------------------------------------------------- slime
   slime: {
     name: 'Slime',
-    stats: { hp: 2, contactDamage: 20, touchCooldown: 0.8, speed: 95, speedVariance: 12, speedVariants: 3, width: 30, height: 26 },
+    stats: { hp: 2, contactDamage: 20, touchCooldown: 0.8, speed: 119, speedVariance: 0, speedVariants: 3, width: 30, height: 26 }, // [V] every slime uses the fastest speed variant (was speed 95 + up to 2*12 by idx)
     behavior: Object.assign({ profile: 'blitz' }, BEHAVIORS.blitz), // the live game runs every slime with the [F] blitz tuning; game.js copies the live BLITZ block onto profile 'blitz'
     sprite: Object.assign({}, SLIME_SPRITE),
     split: Object.assign({}, SLIME_SPLIT),
@@ -78,7 +79,7 @@ const MOBS = {
   // pool can pick it explicitly and so later tuning can give it its own stats/tint.
   blitz_slime: {
     name: 'Blitz Slime',
-    stats: { hp: 2, contactDamage: 20, touchCooldown: 0.8, speed: 95, speedVariance: 12, speedVariants: 3, width: 30, height: 26 },
+    stats: { hp: 2, contactDamage: 20, touchCooldown: 0.8, speed: 119, speedVariance: 0, speedVariants: 3, width: 30, height: 26 }, // [V] every slime uses the fastest speed variant (was speed 95 + up to 2*12 by idx)
     behavior: Object.assign({ profile: 'blitz' }, BEHAVIORS.blitz),
     sprite: Object.assign({}, SLIME_SPRITE),
     split: Object.assign({}, SLIME_SPLIT),
