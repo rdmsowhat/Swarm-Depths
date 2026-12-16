@@ -489,6 +489,46 @@ class Enemy {
 const FALLBACK_MOB = { stats: { hp: 2, contactDamage: 20, touchCooldown: 0.8, speed: 95, speedVariance: 12, speedVariants: 3 }, // [M]
   behavior: { speedMult: 1.5, detectX: 600, detectY: 320, alertTime: 4, initLeapScale: 0.375, leapCdInitMax: 0.8, gapLeapCd: 0.3, gapLeapVx: 345, gapLeapVy: -560, pounceRange: 180, pounceChanceMult: 2.0, pounceCdMin: 0.6, pounceCdRand: 0.3, pounceVx: 300, pounceVyUp: -720, pounceVy: -520, hopCd: 0.3, hopVy: -640, airSpeed: 240, airResponse: 2.5 }, // [M]
   split: { count: 2, size: 0.5, hp: 1, contactDamage: 10, shards: 0, hopVx: 130, hopVy: -300, grace: 0.3 }, drops: { shards: 1 } }; // [M]
+// [NAV] platform-smart chase: when the player is lower, walk to the nearest edge with a safe landing
+// [NAV] (or drop through a one-way platform) instead of hopping on top. Re-planned every NAV_REPLAN s by a short tile scan.
+const NAV_REPLAN = 0.4, NAV_SAFE_FALL = 6, NAV_SCAN = 10; // [NAV]
+function navLanding(level, tx, ty) { // [NAV] first standable row below ty in column tx within a safe fall; -1 = pit / too deep
+  for (let r = ty + 1; r <= ty + NAV_SAFE_FALL; r++) { const t = level.tile(tx, r); if (t === SOLID || t === ONEWAY) return r; } // [NAV]
+  return -1; // [NAV]
+} // [NAV]
+function navScan(m, level, feetRow, tx, s) { // [NAV] walk the surface in direction s: {x} safe edge, 'pit', or null (wall / no edge)
+  for (let k = 1; k <= NAV_SCAN; k++) { // [NAV]
+    const c = tx + s * k; // [NAV]
+    if (level.solid(c, feetRow - 1)) return null; // [NAV] wall
+    const t = level.tile(c, feetRow); // [NAV]
+    if (t === SOLID || t === ONEWAY) continue; // [NAV] still on the surface
+    if (navLanding(level, c, feetRow) < 0) return 'pit'; // [NAV] never walk off over a pit
+    return { x: (c + 0.5) * TILE + s * TILE * 0.2, k }; // [NAV]
+  } // [NAV]
+  return null; // [NAV]
+} // [NAV]
+function navPlan(m, level, player) { // [NAV]
+  m.navMode = null; m.navX = null; // [NAV]
+  const feetRow = Math.floor((m.y + m.h + 2) / TILE); // [NAV] row the slime stands on
+  const pRow = Math.floor((player.y + player.h + 2) / TILE); // [NAV]
+  if (pRow <= feetRow) return; // [NAV] player level or above: existing chase / climbing
+  m.navDepth = pRow - feetRow; // [NAV]
+  const tx = Math.floor(m.cx / TILE); // [NAV]
+  const c0 = Math.floor(m.x / TILE), c1 = Math.floor((m.x + m.w - 0.01) / TILE); // [NAV]
+  let oneway = true; // [NAV] drop straight through a one-way platform when every footprint column lands safely
+  for (let c = c0; c <= c1; c++) { const t = level.tile(c, feetRow); if (t === SOLID || (t !== ONEWAY && t !== EMPTY) || navLanding(level, c, feetRow) < 0) oneway = false; } // [NAV]
+  if (oneway && level.tile(tx, feetRow) === ONEWAY) { m.navMode = 'drop'; m.navDropT = 0.18; return; } // [NAV]
+  const adx = player.cx - m.cx, toward = adx >= 0 ? 1 : -1; // [NAV]
+  const a = navScan(m, level, feetRow, tx, toward); // [NAV]
+  if (a === 'pit' && Math.abs(adx) > TILE * 4) return; // [NAV] player is across a pit: keep the existing gap leap
+  let best = (a && a !== 'pit') ? { x: a.x, cost: a.k } : null; // [NAV]
+  if (Math.abs(adx) < TILE * 4 || !best) { // [NAV] player roughly underneath, or no way down toward him: try the far edge too
+    const b = navScan(m, level, feetRow, tx, -toward); // [NAV]
+    if (b && b !== 'pit' && (!best || b.k + 1 < best.cost)) best = { x: b.x, cost: b.k + 1 }; // [NAV]
+  } // [NAV]
+  if (best) { m.navMode = 'edge'; m.navX = best.x; } // [NAV]
+  else m.navMode = 'hold'; // [NAV] no safe way down: follow along the surface, never leap off
+} // [NAV]
 class Swarm {
   constructor(points, mobId, diff) { // [M] mob type + floor difficulty
     this.mobId = mobId || 'slime'; this.diff = diff || {}; // [M]
@@ -522,9 +562,12 @@ class Swarm {
         return; // [B] (inside forEach callback)
       }
       const chasing = this.alert > 0;
+      if (chasing) { m.navT = (m.navT ?? Math.random() * NAV_REPLAN) - dt; if (m.navT <= 0 && m.onGround) { m.navT = NAV_REPLAN; navPlan(m, level, player); } } // [NAV]
+      else m.navMode = null; // [NAV]
+      const nav = chasing ? m.navMode : null; // [NAV] 'edge' | 'drop' | 'hold' | null
       // formation slot: spread around the player so the swarm surrounds rather than stacks
       const slot = (i - (n - 1) / 2) * 40;
-      let targetX = chasing ? player.cx + slot : m.cx;
+      let targetX = nav === 'edge' ? m.navX : nav === 'drop' ? m.cx : (chasing ? player.cx + slot : m.cx); // [NAV]
       let dir = 0;
       const dx = targetX - m.cx;
       if (chasing && Math.abs(dx) > 10) dir = dx > 0 ? 1 : -1;
@@ -534,13 +577,15 @@ class Swarm {
       if (m.onGround) {
         if (dir && !groundAhead(m, level, dir) ) {
           // gap or ledge ahead: leap across toward the player if chasing, otherwise stop
-          if (chasing && m.leapCd <= 0) { m.vy = m.beh.gapLeapVy ?? -560; m.vx = dir * m.beh.gapLeapVx; m.leapCd = m.beh.gapLeapCd; /* [F] */ m.onGround = false; }
+          if (nav === 'edge') m.vx = dir * speed; // [NAV] walk off the planned safe edge (no leap)
+          else if (nav === 'hold') m.vx = 0; // [NAV] no safe landing: stop at the edge
+          else if (chasing && m.leapCd <= 0) { m.vy = m.beh.gapLeapVy ?? -560; m.vx = dir * m.beh.gapLeapVx; m.leapCd = m.beh.gapLeapCd; /* [F] */ m.onGround = false; }
           else m.vx = 0;
         } else {
           m.vx = dir * speed;
         }
         // leap up toward a player who is above, or pounce when close
-        if (chasing && m.leapCd <= 0 && dir !== 0 || (chasing && m.leapCd <= 0)) {
+        if ((chasing && m.leapCd <= 0 && dir !== 0 || (chasing && m.leapCd <= 0)) && !(nav && m.navDepth >= 2)) { // [NAV] no hopping on top while the player is below
           const above = player.y + player.h < m.y - 30;
           const close = Math.abs(player.cx - m.cx) < m.beh.pounceRange; // [F] // [M]
           if ((above && close) || (close && Math.random() < 0.9 * dt * 1.2 * m.beh.pounceChanceMult)) { // [F]
@@ -565,12 +610,15 @@ class Swarm {
       m.vy = Math.min(MAX_FALL, m.vy + GRAVITY * dt);
       const blocked = moveX(m, m.vx * dt, level);
       if (blocked) {
-        if (m.onGround && chasing && m.leapCd <= 0) { m.vy = m.beh.hopVy ?? -640; m.leapCd = m.beh.hopCd; } // hop over obstacles [F] // [M]
+        if (m.onGround && chasing && m.leapCd <= 0 && !nav) { m.vy = m.beh.hopVy ?? -640; m.leapCd = m.beh.hopCd; } // hop over obstacles [F] // [M]
         m.vx = 0;
       }
-      const hit = moveY(m, m.vy * dt, level, false);
+      m.navDropT = Math.max(0, (m.navDropT || 0) - dt); // [NAV]
+      const hit = moveY(m, m.vy * dt, level, m.navDropT > 0); // [NAV] drop through the one-way platform briefly
       if (hit) m.vy = 0;
       if (m.onGround) m.pouncing = false; // [C] pounce ends on landing
+      if (m.onGround && m.navAir) m.navT = 0; // [NAV] just landed: re-plan right away
+      m.navAir = !m.onGround; // [NAV]
       if (m.y > level.pixelH + 80) m.alive = false;
     });
   }
