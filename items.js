@@ -32,13 +32,13 @@ const ITEM_TYPES = {
     },
   },
   coin_pouch: {
-    id: 'coin_pouch', name: 'Coin Pouch', sprite: 'assets/tiles/coin_gold.png', color: '#ffd84d',
+    id: 'coin_pouch', name: 'Gold Pouch', sprite: 'assets/tiles/coin_gold.png', color: '#ffd84d', // [G]
     coins: 5,
     onPickup(player, api) {
       coins += this.coins; // stub counter for this session
       // TODO [H]: add to the persistent between-runs coins (hub RPG design, saved like meta shards)
       // TODO [H]: apply the planned "Coin Find" bonus (+5% per rank) here
-      api.message('Coin Pouch: +' + this.coins + ' coins');
+      api.message('Gold Pouch: +' + this.coins + ' gold'); // [G]
       return { coins: this.coins };
     },
   },
