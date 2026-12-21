@@ -71,3 +71,13 @@ Slime idle frames [ANIM]:
   Derived from slime_normal_rest.png, Kenney - New Platformer Pack (CC0 1.0),
   https://kenney.nl/assets/new-platformer-pack . Made for Swarm Depths by rescaling the
   rest sprite around its feet baseline (nearest-neighbour) and redrawing the eyes as a blink.
+
+Title music [TITLE]:
+  assets/music/jrpg-theme.ogg / .m4a    "Juhani Junkala - JRPG Theme [Loop Ready]" by Juhani Junkala (SubspaceAudio)
+                                      https://opengameart.org/content/jrpg-trailer-theme
+                                      License: CC0 1.0 (public domain). Credit not required, given with thanks.
+                                      Title screen / start menu theme ("welcome to the game").
+                                      Edited for Swarm Depths with ffmpeg/numpy: the quiet ending was removed and the
+                                      final climax crossfaded (2 beats) into the intro for a seamless loop, then
+                                      loudness-normalized to -16 LUFS (ogg Vorbis + m4a AAC for phones).
+  Floors 1-50 keep "8-bit - Slay The Evil"; "Poor, But Happy" stays reserved for the Village Hub.

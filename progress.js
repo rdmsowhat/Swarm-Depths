@@ -28,13 +28,41 @@ function newRun() {
   const p = A.player();
   if (p) { p.weapons = ['blade']; p.weapon = 'blade'; applyMaxHp(p, true); R.shieldMax = p.maxHp; } // [BAL] saw only at start
 }
-function xpNeed(lv) { return 6 + (lv - 1) * 4; } // [PROG] LV1->2: 6 XP, then +4 per level
+// [SCALE] smooth power XP curve for heavy leveling: LV1->2 still 6 XP, early levels pop fast,
+// then each level costs steadily more so a full 1-150 run lands around LV 85-100 (grinders ~LV 130).
+function xpNeed(lv) { return Math.round(6 + (lv - 1) * 4.5 + Math.pow(lv - 1, 1.45) * 1.2); }
+// [SCALE] tiered / diminishing percentage growth per level-up (the level being reached):
+//   LV 2-20 strong (same as before: +10% HP, +8% DMG), LV 21-50 steady, LV 51-100 gentle, LV 101+ gentle.
+// No exponential runaway: LV 100 is ~2.1K HP instead of ~626K.
+const HP_GROWTH  = [[20, 0.10], [50, 0.035], [100, 0.018], [Infinity, 0.010]];
+const DMG_GROWTH = [[20, 0.08], [50, 0.030], [100, 0.016], [Infinity, 0.010]];
+function tieredMult(lv, bands) {
+  let m = 1;
+  for (let k = 2; k <= lv; k++) { for (const [until, pct] of bands) { if (k <= until) { m *= 1 + pct; break; } } }
+  return m;
+}
+function growthAt(lv, bands) { for (const [until, pct] of bands) { if (lv <= until) return pct; } return 0; }
+// [SCALE] compact HUD numbers: 12500 -> 12.5K, 2400000 -> 2.4M (unchanged below 10000)
+function fmtNum(n) {
+  n = Math.round(n);
+  if (Math.abs(n) < 10000) return String(n);
+  if (Math.abs(n) < 1e6) return (n / 1e3).toFixed(Math.abs(n) < 1e5 ? 1 : 0).replace(/\.0$/, '') + 'K';
+  return (n / 1e6).toFixed(1).replace(/\.0$/, '') + 'M';
+}
+// [SCALE] enemy floor scaling matched to the expected leveled player (middle-game curve).
+// Slimes: floors 1-8 unchanged; HP ramps from floor 9, pounce damage from floor 6.
+function slimeHpFor(floor, baseHp) { return floor <= 8 ? baseHp : Math.max(baseHp, Math.round(2 * Math.pow(floor / 5, 0.85))); }
+function slimeAtkMult(floor) { return floor <= 5 ? 1 : Math.pow(1 + (floor - 5) / 11, 1.0); }
+function slimeChildHp(floor, baseHp) { return floor <= 8 ? baseHp : Math.max(baseHp, Math.round(slimeHpFor(floor, 2) * 0.35)); }
+// Bosses (floors 5-150): floor 5 Slime King unchanged (20 HP, original damage).
+function bossHpFor(floor) { return Math.round(20 * Math.pow(Math.max(5, floor) / 5, 1.55)); }
+function bossAtkMult(floor) { return Math.pow(1 + Math.max(0, floor - 5) / 10, 1.0); }
 function tierOf(kind) { return (R && R.tiers[kind] != null) ? R.tiers[kind] : 0; }
 function lvl() { return R ? R.level : 1; }
-function dmgMult() { return Math.pow(1.08, lvl() - 1) * (window.Inventory ? Inventory.dmgMult() : 1); } // [INV] rings / elixir            // [PROG] +8% damage per level
+function dmgMult() { return tieredMult(lvl(), DMG_GROWTH) * (window.Inventory ? Inventory.dmgMult() : 1); } // [INV] rings / elixir            // [PROG] +8% damage per level
 function rateMult() { return Math.min(1.3, Math.pow(1.03, lvl() - 1)) * (window.Inventory ? Inventory.rateMult() : 1); } // [INV] rings // [PROG] +3% attack rate per level, cap +30%
 function moveMult() { return Math.min(1.3, Math.pow(1.03, lvl() - 1)); } // [PROG] +3% move speed per level, cap +30%
-function hpMult() { return Math.pow(1.10, lvl() - 1); }             // [PROG] +10% max HP per level
+function hpMult() { return tieredMult(lvl(), HP_GROWTH); }          // [SCALE] tiered +10% / +3.5% / +1.8% / +1% max HP per level
 
 // max HP = (50 + 20 per Vitality shop level) * 1.10^(LV-1)  [BAL] 50 HP start, shop upgrades stack on the 50 base
 function baseMaxHp(p) { const meta = A.meta(); return 50 + (meta.vitality || 0) * 20; }
@@ -66,7 +94,7 @@ function addXp(x) {
   if (window.Inventory) x = Inventory.scaleXp(x); // [INV] earrings
   R.xp += x; R.killsXp += x;
   let guard = 0;
-  while (R.xp >= R.xpNext && guard++ < 50) { R.xp -= R.xpNext; levelUp(); }
+  while (R.xp >= R.xpNext && guard++ < 500) { R.xp -= R.xpNext; levelUp(); }
 }
 function levelUp() {
   const p = A.player();
@@ -78,7 +106,8 @@ function levelUp() {
   const gained = nm - oldMax;
   p.hp = Math.min(nm, p.hp + gained + Math.round(nm * 0.2)); // heal the gained HP + ~20% of max HP
   R.shieldMax = nm;
-  toast('LEVEL UP! LV ' + R.level + ' \u00b7 +10% HP \u00b7 +8% DMG', '#ffe27a');
+  const hpPct = +(growthAt(R.level, HP_GROWTH) * 100).toFixed(1), dmgPct = +(growthAt(R.level, DMG_GROWTH) * 100).toFixed(1); // [SCALE]
+  toast('LEVEL UP! LV ' + R.level + ' \u00b7 +' + hpPct + '% HP \u00b7 +' + dmgPct + '% DMG', '#ffe27a');
   A.particles(p.cx, p.y, '#ffe27a', 22);
   sfx('levelup');
 }
@@ -525,7 +554,7 @@ function drawHudTop(ctx) {
   const p = A.player();
   if (shieldFlash > 0) shieldFlash -= 1 / 60;
   const x = 12, w = 176;
-  bar(ctx, x, 6, w, 18, R.shieldMax ? R.shield / R.shieldMax : 0, shieldFlash > 0 ? '#d8fbff' : '#35c4f0', 'SHIELD ' + Math.round(R.shield) + '/' + Math.round(R.shieldMax), '#eafcff');
+  bar(ctx, x, 6, w, 18, R.shieldMax ? R.shield / R.shieldMax : 0, shieldFlash > 0 ? '#d8fbff' : '#35c4f0', 'SHIELD ' + fmtNum(R.shield) + '/' + fmtNum(R.shieldMax), '#eafcff');
 }
 function drawHudBelow(ctx) {
   if (!R) return;
@@ -534,7 +563,7 @@ function drawHudBelow(ctx) {
   roundRect(ctx, x, y, 44, h, 6); ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = '#ffe27a'; ctx.stroke();
   ctx.font = 'bold 12px "Trebuchet MS", Verdana, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#ffe27a';
   ctx.fillText('LV ' + R.level, x + 22, y + h / 2 + 0.5);
-  bar(ctx, x + 48, y, w - 48, h, R.xp / R.xpNext, '#5fd35f', 'XP ' + Math.floor(R.xp) + '/' + R.xpNext, '#fff');
+  bar(ctx, x + 48, y, w - 48, h, R.xp / R.xpNext, '#5fd35f', 'XP ' + fmtNum(Math.floor(R.xp)) + '/' + fmtNum(R.xpNext), '#fff');
   // toasts (progression messages), stacked under the centre message area
   let ty = 96;
   for (const t of R.toasts) {
@@ -692,7 +721,7 @@ function bossDef(floor) {
   const base = BOSS_TYPES[((idx % 6) + 6) % 6];
   const cycle = Math.floor(idx / 6); // 0 for floors 5..30, 1 for 35..60 ...
   const prefix = BOSS_PREFIX[Math.min(cycle, BOSS_PREFIX.length - 1)];
-  const hp = Math.round(20 + (floor - 5) * (80 / 145) + cycle * 4);
+  const hp = bossHpFor(floor); // [SCALE]
   return Object.assign({}, base, { name: (prefix + base.name).toUpperCase(), cycle, hp, floor });
 }
 let boss = null; // { m, def, ... }
@@ -716,7 +745,7 @@ function setupBoss(floor) {
   m.bossSpawnX = m.x; m.bossSpawnY = m.y; // [BOSS30] pit safety: arena spawn point for the boss rescue net
   m.hp = def.hp; m.maxHpBoss = def.hp; m.alive = true; m.gen = 0; m.boss = true; m.bossDef = def;
   m.vx = 0; m.vy = 0; m.pouncing = false; m.leapCd = 1; m.daze = 0; m.hitFlash = 0; m.touchCd = 0; m.awake = true;
-  m.contactDmg = 20;
+  m.contactDmg = Math.round(20 * bossAtkMult(floor)); // [SCALE]
   m._pt = null;
   group.members.push(m);
   boss = { m, def, group, tel: 0, cd: 2.2, summonT: 6, atkT: 3.5, blinkT: 5, phase: 'idle', slamLanded: true };
@@ -894,7 +923,7 @@ function drawBossHud(ctx) {
   if (!boss || !boss.m.alive) return;
   const m = boss.m;
   const w = 380, x = ((window.SwarmDepths && SwarmDepths.VW) || 960) / 2 - w / 2, y = 90, h = 20; // [FIT] live centre
-  bar(ctx, x, y, w, h, m.hp / m.maxHpBoss, '#e23b4e', boss.def.name + '  \u00b7  FLOOR ' + boss.def.floor + '   ' + Math.max(0, Math.ceil(m.hp)) + '/' + m.maxHpBoss, '#fff');
+  bar(ctx, x, y, w, h, m.hp / m.maxHpBoss, '#e23b4e', boss.def.name + '  \u00b7  FLOOR ' + boss.def.floor + '   ' + fmtNum(Math.max(0, Math.ceil(m.hp))) + '/' + fmtNum(m.maxHpBoss), '#fff');
 }
 
 return {
@@ -916,5 +945,8 @@ return {
   get bossShots() { return bossShots; },
   openChestDebug(i, forced) { const c = chests[i || 0]; if (c && !c.open) openChest(c, forced); return R.chestLog; },
   RARITY, WNAME,
+  // [SCALE] scaling curves (used by game.js slimes, bosses.js damage, inventory.js stat text, tests)
+  xpNeed, hpMult, dmgMult, fmtNum, slimeHpFor, slimeAtkMult, slimeChildHp, bossHpFor, bossAtkMult,
+  levelDmgMult() { return tieredMult(lvl(), DMG_GROWTH); },
 };
 })();

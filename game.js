@@ -482,6 +482,12 @@ class Enemy {
     this.hp = hp !== undefined ? hp : (gen > 0 ? (childSplit.hp ?? 1) : (mst.hp ?? 2) + (this.diff.hpBonus || 0)); this.alive = true; // [G] // [M]
     this.gen = gen; this.size = size; // [G]
     this.contactDmg = gen > 0 ? (childSplit.contactDamage ?? 10) : Math.round((mst.contactDamage ?? 20) * (this.diff.damageMult ?? 1)); // [G] // [M]
+    // [SCALE] floor scaling matched to the leveled player (curves live in progress.js)
+    if (window.Progress && Progress.slimeHpFor) {
+      if (gen > 0) this.hp = Progress.slimeChildHp(floor, this.hp);
+      else this.hp = Progress.slimeHpFor(floor, this.hp);
+      this.contactDmg = Math.round(this.contactDmg * Progress.slimeAtkMult(floor));
+    }
     this.leapCd = Math.random() * (this.beh.leapCdInitMax ?? 0.8); // [M]
     this.hitFlash = 0;
     this.anim = Math.random() * 10;
@@ -1203,8 +1209,9 @@ function update(dt) {
 
   if (window.SwarmHub && SwarmHub.update(dt)) return; // [HUB] village hub owns the frame while active
   if (state === 'menu' || state === 'dead') {
-    // keyboard upgrade purchase
-    for (let i = 0; i < UPGRADES.length; i++) if (consume(String(i + 1))) buyUpgrade(i);
+    // keyboard upgrade purchase (death screen only; the title screen has no upgrade cards) [TITLE]
+    if (state === 'dead') for (let i = 0; i < UPGRADES.length; i++) if (consume(String(i + 1))) buyUpgrade(i);
+    else for (let i = 0; i < UPGRADES.length; i++) consume(String(i + 1));
     const gp = gamepadState();
     if (consume('Enter') || pressed.start || gp.start) { pressed.start = false; if (!(state === 'menu' && window.SwarmHub && SwarmHub.fromTitle())) startRun(); } // [HUB] title Play -> Village Hub
     consume(' ');
@@ -1668,21 +1675,58 @@ function drawUpgradeShop(top) {
   });
 }
 
+function drawTitleScreen() { // [TITLE] clean welcome screen: logo, tagline, record, PLAY (-> Village Hub), music toggle. No upgrade cards.
+  drawBackground();
+  const vg = ctx.createRadialGradient(VW / 2, VH * 0.42, 80, VW / 2, VH * 0.5, Math.max(VW, VH) * 0.75);
+  vg.addColorStop(0, 'rgba(8,6,16,0.25)'); vg.addColorStop(1, 'rgba(4,3,10,0.78)');
+  ctx.fillStyle = vg; ctx.fillRect(0, 0, VW, VH);
+  const cx = VW / 2;
+  // logo with soft glow + drop shadow
+  ctx.save();
+  ctx.shadowColor = 'rgba(255,200,70,0.55)'; ctx.shadowBlur = 28; ctx.shadowOffsetY = 4;
+  text('SWARM DEPTHS', cx, 150, 78, '#ffe27a', 'center', true);
+  ctx.restore();
+  text('SWARM DEPTHS', cx, 150, 78, '#ffe27a', 'center', true);
+  // divider
+  ctx.strokeStyle = 'rgba(255,226,122,0.45)'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(cx - 230, 176); ctx.lineTo(cx - 20, 176); ctx.moveTo(cx + 20, 176); ctx.lineTo(cx + 230, 176); ctx.stroke();
+  ctx.fillStyle = '#ffe27a'; ctx.save(); ctx.translate(cx, 176); ctx.rotate(Math.PI / 4); ctx.fillRect(-5, -5, 10, 10); ctx.restore();
+  text('A side-scrolling roguelike  -  descend, gear up, and face the Depths', cx, 208, 20, '#e6e0f0', 'center');
+  if (lastSummary && lastSummary.victory) text('Back from the Depths after ' + lastSummary.floor + ' floors  -  earned ' + lastSummary.earned + ' gold.', cx, 236, 15, '#9dffbe', 'center');
+  // record pill
+  const rec = 'Best floor: ' + (meta.bestFloor | 0) + '      Runs: ' + (meta.runs | 0) + '      Gold: ' + (meta.shards | 0);
+  ctx.font = 'bold 16px "Trebuchet MS", Verdana, sans-serif';
+  const rw = ctx.measureText(rec).width + 44;
+  panel(cx - rw / 2, 250, rw, 32, 'rgba(14,11,24,0.7)');
+  text(rec, cx, 271, 16, '#ffe9a8', 'center', true);
+  // PLAY button is drawn by hub.js at y 318 (220x54, centred) and enters the Village Hub
+  if (window.SwarmHub) SwarmHub.menuButtons(false, 'PLAY');
+  else button('PLAY', cx - 110, 318, 220, 54, () => startRun(), '#3f9d5a');
+  const pulse = 0.65 + 0.35 * Math.sin(performance.now() / 450);
+  ctx.globalAlpha = pulse;
+  text(touchMode ? 'Tap PLAY to enter the Village' : 'Press  Enter  or click  PLAY  to enter the Village', cx, 404, 16, '#ffffff', 'center', true);
+  ctx.globalAlpha = 1;
+  text('Visit the Forge, Trainer, Tailor, Quest Giver and Merchant in the Village before you descend.', cx, 434, 15, '#c9c2d8', 'center');
+  text(touchMode
+    ? 'In the Depths: left side = joystick to run    JUMP / DASH / ATTACK buttons on the right'
+    : 'In the Depths:  Move A/D or Arrows    Jump Space/W/Up    Dash Shift/K    Attack J/X or click    Swap Q    Bag I/B    Music M',
+    cx, 470, 14, '#a9a2b8', 'center');
+  text('Art: Kenney - New Platformer Pack (CC0)', cx, 520, 12, '#777', 'center');
+  text('Music by Juhani Junkala \u00b7 Ansimuz \u00b7 Xythe \u00b7 HydroGene \u00b7 HoliznaCC0', VW - 12, 532, 11, '#6f6a7a', 'right'); // [TITLE] music credits
+}
+
 function drawMenu(dead) {
+  if (!dead) { drawTitleScreen(); return; } // [TITLE]
   drawBackground();
   ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.fillRect(0, 0, VW, VH);
-  if (!dead) {
-    text('SWARM DEPTHS', VW / 2, 90, 60, '#ffe27a', 'center', true);
-    text('A side-scrolling roguelike', VW / 2, 122, 20, '#ddd', 'center');
-    if (lastSummary && lastSummary.victory) text('Back from the Depths after ' + lastSummary.floor + ' floors  -  earned ' + lastSummary.earned + ' gold. Prepare for the next run.', VW / 2, 146, 15, '#9dffbe', 'center'); // [L] // [G]
-  } else {
+  {
     const won = !!(lastSummary && lastSummary.victory); // [M]
     text(won ? 'DEPTHS CLEARED!' : 'YOU DIED', VW / 2, 80, 56, won ? '#9dffbe' : '#ff5d6c', 'center', true); // [M]
     if (lastSummary) text((won ? 'Cleared all ' + lastSummary.floor + ' floors' : 'Reached floor ' + lastSummary.floor) + '   Kills ' + lastSummary.kills + '   Earned ' + lastSummary.earned + ' gold', VW / 2, 112, 20, '#fff', 'center'); // [M] // [G]
     text(won ? 'You escaped the Swarm Depths. Gold and upgrades carry on.' : 'Permadeath: the run is over, but gold and upgrades carry on.', VW / 2, 138, 15, '#ccc', 'center'); // [M] // [G]
   }
   drawUpgradeShop(dead ? 170 : (lastSummary && lastSummary.victory ? 172 : 160)); // [L]
-  const label = dead ? 'NEW RUN' : 'START RUN';
+  const label = 'NEW RUN'; // [TITLE]
   if (window.SwarmHub) SwarmHub.menuButtons(dead, label); // [HUB] title: PLAY -> hub; death: Dungeon + Return to Hub
   else button(label, VW / 2 - 110, 318, 220, 54, () => startRun(), '#3f9d5a'); // [HUB]
   const ctl = touchMode

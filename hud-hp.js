@@ -74,13 +74,13 @@ window.HpHud = (() => {
     if (f > 0.4) numColor = '#ff8a92';
     ctx.font = 'bold 24px "Trebuchet MS", Verdana, sans-serif';
     ctx.fillStyle = numColor;
-    const numText = String(hp);
+    const numText = (window.Progress && Progress.fmtNum) ? Progress.fmtNum(hp) : String(hp); // [SCALE] compact
     ctx.fillText(numText, x + 64, y + 26);
     const numW = ctx.measureText(numText).width;
     if (true) { // [BAL] always show max HP (50/50 start)
       ctx.font = 'bold 13px "Trebuchet MS", Verdana, sans-serif';
       ctx.fillStyle = '#bbb';
-      ctx.fillText('/ ' + maxHp, x + 68 + numW, y + 25);
+      ctx.fillText('/ ' + ((window.Progress && Progress.fmtNum) ? Progress.fmtNum(maxHp) : maxHp), x + 68 + numW, y + 25);
     }
 
     // thin bar along the bottom of the panel showing HP as a fraction of max

@@ -794,7 +794,7 @@ function renderTabs() {
 }
 function weaponStats(kind) {
   const t = tierOf(kind), lv = run() ? run().level : 1;
-  const dm = Math.pow(1.08, lv - 1) * dmgMult();
+  const dm = ((window.Progress && Progress.levelDmgMult) ? Progress.levelDmgMult() : Math.pow(1.08, lv - 1)) * dmgMult(); // [SCALE] tiered level curve
   const rm = Math.min(1.3, Math.pow(1.03, lv - 1)) * rateMult();
   const dmg = Math.round(WBASE_DMG[kind] * RDMG[t] * dm * 10) / 10;
   const cd = Math.round(WBASE_CD[kind] * RRATE[t] / rm * 100) / 100;

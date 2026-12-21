@@ -20,12 +20,14 @@ const TRACKS = {
   'slay-the-evil':         { name: '8-bit - Slay The Evil',             bpm: 140, loopStart: 0, loopEnd: 82.285714 },
   'fast-fight':            { name: 'Fast fight / battle music (looped)', bpm: 155, loopStart: 0, loopEnd: 24.764989 },
   'boss-fight-2':          { name: 'Boss Fight 2',                       bpm: 130, loopStart: 0, loopEnd: 88.615397 },
+  // Title theme (CC0): Juhani Junkala - JRPG Theme [Loop Ready], loop-edited [TITLE]
+  'jrpg-theme':             { name: 'JRPG Theme [Loop Ready]',              bpm: 82,  loopStart: 0, loopEnd: 89.302290 },
   // HoliznaCC0 "Happy Lo-Fi" loop (hub only)
   'poor-but-happy':        { name: 'Poor, But Happy',                    bpm: 90,  loopStart: 0, loopEnd: 53.333356 },
 };
 
 // ---- edit here: which track plays where -------------------------------------
-const TITLE = 'slay-the-evil';    // start menu / title screen
+const TITLE = 'jrpg-theme';       // [TITLE] start menu / title screen: Juhani Junkala "JRPG Theme" (CC0), warm adventurous welcome theme
 const HUB = 'poor-but-happy';     // [HUB] village hub only: Holizna "Poor, But Happy" (Music.playHub)
 const FLOORS = [];                // [PROG] floors 1..150
 for (let f = 1; f <= 150; f++) FLOORS.push(f <= 50 ? 'slay-the-evil' : f <= 100 ? 'fast-fight' : 'boss-fight-2'); // [PROG] 1-50 / 51-100 / 101-150

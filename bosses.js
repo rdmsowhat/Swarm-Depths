@@ -9,6 +9,7 @@
  */
 window.SwarmBosses = (() => {
   const TILE = 48;
+  const fmtN = n => (window.Progress && window.Progress.fmtNum) ? window.Progress.fmtNum(n) : String(n); // [SCALE] compact numbers
   const SD = () => window.SwarmDepths;
   // ---------------------------------------------------------------- roster
   const ROSTER = [
@@ -49,7 +50,7 @@ window.SwarmBosses = (() => {
   function def(floor) {
     const idx = Math.floor(floor / 5) - 1;
     const r = BY_FLOOR[floor] || ROSTER[Math.max(0, Math.min(ROSTER.length - 1, idx))];
-    const hp = Math.round(20 + (floor - 5) * (80 / 145) + idx * 0.5);
+    const hp = (window.Progress && window.Progress.bossHpFor) ? window.Progress.bossHpFor(floor) : Math.round(20 + (floor - 5) * (80 / 145) + idx * 0.5); // [SCALE]
     return { name: r.name.toUpperCase(), display: r.name, floor, hp, cycle: 0, body: r.body, dark: r.dark, accent: r.accent,
              attack: r.mech, mech: r.mech, tag: r.tag, style: r.style, tint: r.tint, proj: null, boss30: true };
   }
@@ -80,6 +81,8 @@ window.SwarmBosses = (() => {
   function hurtP(dmg, dir, kind) {
     const p = P();
     if (!p || !p.alive) return;
+    // [SCALE] boss attack damage scales with floor (x1 on floor 5) to match the leveled player's HP
+    if (window.Progress && window.Progress.bossAtkMult && curBoss && curBoss.def) dmg = Math.round(dmg * window.Progress.bossAtkMult(curBoss.def.floor));
     if (p.hurt(dmg, dir || 1)) { stats.hits++; stats.dmgDealt += dmg; if (kind) stats.lastHit = kind; }
   }
   function shot(kind, x, y, vx, vy, o) {
@@ -759,7 +762,7 @@ window.SwarmBosses = (() => {
     const frac = Math.max(0, m.hp / m.maxHpBoss);
     if (frac > 0) { ctx.save(); rr(x + 2, y + 2, w - 4, h - 4, (h - 4) / 2); ctx.clip(); ctx.fillStyle = '#e23b4e'; ctx.fillRect(x + 2, y + 2, (w - 4) * frac, h - 4); ctx.restore(); }
     if (S && S.shield > 0) { ctx.strokeStyle = '#4aa3ff'; ctx.lineWidth = 3; rr(x - 3, y - 3, w + 6, h + 6, h / 2 + 3); ctx.stroke(); }
-    let label = def.name + '  \u00b7  FLOOR ' + def.floor + '   ' + Math.max(0, Math.ceil(m.hp)) + '/' + m.maxHpBoss;
+    let label = def.name + '  \u00b7  FLOOR ' + def.floor + '   ' + fmtN(Math.max(0, Math.ceil(m.hp))) + '/' + fmtN(m.maxHpBoss);
     ctx.font = 'bold 11px "Trebuchet MS", Verdana, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,0.7)'; ctx.strokeText(label, VW / 2, y + h / 2 + 0.5); ctx.fillStyle = '#fff'; ctx.fillText(label, VW / 2, y + h / 2 + 0.5);
     // mechanic tag line
