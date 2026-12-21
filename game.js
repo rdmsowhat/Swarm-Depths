@@ -378,6 +378,7 @@ class Player {
   hurt(dmg, dir) {
     if (this.invuln > 0 || this.dashing || !this.alive) return false;
     if (window.Progress) dmg = Progress.absorb(this, dmg); // [PROG] shield absorbs damage first
+    if (window.Inventory) dmg = Inventory.mitigate(dmg); // [INV] gear DEF / block
     this.hp -= dmg; this.invuln = 1.0;
     const inGrace = this.edgeGrace > 0; // [B] grace from an earlier corrected knockback
     dir = pitSafeKnockDir(this, dir); // [B] near a pit edge, knock toward solid ground
@@ -398,11 +399,11 @@ class Player {
 
     if (inp.dashPressed && this.dashCd <= 0 && this.dashTimer <= 0) {
       this.dashTimer = 0.16;
-      this.dashCd = 0.55 * this.dashCdMult + 0.16;
+      this.dashCd = 0.55 * this.dashCdMult * (window.Inventory ? Inventory.dashMult() : 1) + 0.16; // [INV] shoes
       this.dashDir = this.facing;
       this.dashes++;
     }
-    const speed = RUN_SPEED * this.speedMult * (this.speedBuff > 0 ? 1.5 : 1) * (window.Progress ? Progress.moveMult() : 1); // [PROG] +3%/LV move speed
+    const speed = RUN_SPEED * this.speedMult * (this.speedBuff > 0 ? 1.5 : 1) * (window.Progress ? Progress.moveMult() : 1) * (window.Inventory ? Inventory.moveMult() : 1); // [PROG] +3%/LV move speed // [INV] shoes
     if (this.dashTimer > 0) {
       this.dashTimer -= dt;
       this.vx = 640 * this.dashDir; this.vy = 0;
@@ -642,6 +643,7 @@ function loadMeta() {
   try { m = JSON.parse(localStorage.getItem(META_KEY) || '{}') || {}; } catch (e) { m = {}; }
   const meta = { shards: m.shards | 0, vitality: m.vitality | 0, swiftness: m.swiftness | 0, spring: m.spring | 0, dash: m.dash | 0,
     runs: m.runs | 0, bestFloor: m.bestFloor | 0, totalKills: m.totalKills | 0 };
+  for (const k in m) if (!(k in meta)) meta[k] = m[k]; // [HUB] keep hub fields (Trainer/Blacksmith ranks, cosmetics)
   return meta;
 }
 function saveMeta() { try { localStorage.setItem(META_KEY, JSON.stringify(meta)); } catch (e) { /* storage unavailable */ } }
@@ -727,6 +729,7 @@ function uiHit(p) {
   return null;
 }
 function pointerDown(id, p) {
+  if (window.SwarmHub && SwarmHub.pointerDown(id, p)) return; // [HUB] hub touch controls / modals
   const ub = uiHit(p);
   if (ub) { ub.action(); return; }
   if (state !== 'play') { pressed.start = true; return; }
@@ -755,6 +758,7 @@ function pointerDown(id, p) {
   }
 }
 function pointerMove(id, p) {
+  if (window.SwarmHub && SwarmHub.pointerMove(id, p)) return; // [HUB]
   if (touch.pointers[id] === 'joy') {
     touch.joyDX = p.x - touch.joyOX; touch.joyDY = p.y - touch.joyOY;
     const R = 60;
@@ -764,6 +768,7 @@ function pointerMove(id, p) {
   }
 }
 function pointerUp(id) {
+  if (window.SwarmHub && SwarmHub.pointerUp(id)) return; // [HUB]
   const what = touch.pointers[id];
   delete touch.pointers[id];
   if (what === 'joy') { touch.joyId = null; touch.move = 0; touch.down = false; touch.joyDX = touch.joyDY = 0; }
@@ -814,6 +819,8 @@ function startRun(seed) {
   if (window.ItemDrops) ItemDrops.reset(); // [H] item drops
   loadFloor(true);
   if (window.Progress) Progress.newRun(); // [PROG] LV 1, 0 shield, Common Saw only
+  if (window.Inventory) Inventory.onNewRun(); // [INV] fresh bag (1 Health Potion)
+  if (window.SwarmHub) SwarmHub.onRunStart(true); // [HUB] apply Blacksmith / Trainer meta ranks
 
   state = 'play';
   if (window.Music) Music.runStart(floor); // [S] music: title track -> this floor's battle track
@@ -834,6 +841,7 @@ function loadFloor(freshPlayer) {
   particles = []; floaters = []; projectiles = []; saw = null; // [A] saw-throw
   if (window.DamageNumbers) DamageNumbers.clear(); // [B]
   camX = 0; camY = level.pixelH - VH;
+  if (window.SwarmHub) SwarmHub.onRunStart(false); // [HUB] re-apply meta ranks on later floors
   showMessage('Floor ' + floor + '  -  seed ' + runSeed);
 }
 function endRun(victory) {
@@ -872,6 +880,7 @@ function dazeSlime(m, cx, cy) { // [B]
 }
 function damageEnemy(m, dmg, knockDir) {
   if (!m.alive) return;
+  if (window.SwarmHub) dmg = SwarmHub.scaleDamage(dmg); // [HUB] Might + Blacksmith weapon power
   m.hp -= dmg; m.hitFlash = 0.15;
   if (window.DamageNumbers) DamageNumbers.spawn(m.cx, m.y, dmg); // [B]
   m.vx += knockDir * 180;
@@ -886,7 +895,7 @@ function slashRect(p) {
 function updateWeapons(dt, inp) {
   const p = player;
   if (!p.alive) return;
-  if (inp.swapPressed && p.switchWeapon()) showMessage('Switched to ' + WEAPONS[p.weapon].name);
+  if (inp.swapPressed && (window.Inventory ? Inventory.swapHands() : p.switchWeapon())) showMessage('Switched to ' + WEAPONS[p.weapon].name); // [INV] Q/Tab swaps Right/Left hand
   if (inp.aimShot && window.AimHold) AimHold.beginShot(inp.aimShot); // [AIM] aimed release carries its direction
   if ((inp.attackPressed || inp.aimShot) && p.weapon && p.attackCd <= 0) { // [AIM]
     p.attacks++;
@@ -1119,11 +1128,12 @@ function drawWeapons() {
 
 function killEnemy(m) {
   if (!m.alive) return;
+  if (window.SwarmHub && SwarmHub.onKill) SwarmHub.onKill(m); // [HUB] quest tracking
   m.alive = false; runKills++; // [G] every kill (incl. split children) counts
   const child = (m.gen || 0) > 0; // [G]
   const mdef = m.def || FALLBACK_MOB; // [M]
   const shards = child ? (((mdef.split || {}).shards) ?? 0) : ((mdef.drops || {}).shards ?? 1); // [M]
-  if (shards > 0) { runShards += shards; floater(m.cx, m.y, '+' + shards, '#ffe27a'); } // [G] children drop no shard // [M]
+  if (shards > 0) { const g = window.SwarmHub ? SwarmHub.goldPickup(shards) : shards; runShards += g; floater(m.cx, m.y, '+' + g, '#ffe27a'); } // [HUB] Gold Obtained // [G] children drop no shard // [M]
   spawnParticles(m.cx, m.y + m.h / 2, '#9be36b', child ? 6 : 10);
   if (window.ItemDrops) ItemDrops.roll(child ? ((mdef.drops || {}).childItemSource || 'slime_child') : ((mdef.drops || {}).itemSource || 'slime'), floor, m.cx, m.y + m.h); // [H] item drops (no-op while disabled) // [M]
   if (!child && !m.boss) splitSlime(m); // [G] // [PROG] bosses don't split
@@ -1180,6 +1190,7 @@ function gatherInput() {
 }
 
 function update(dt) {
+  if (window.Inventory && Inventory.beforeUpdate(dt)) return; // [INV] pause gameplay while the inventory is open
   if (messageT > 0) messageT -= dt;
   for (const p of particles) { p.life -= dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 600 * dt; }
   particles = particles.filter(p => p.life > 0);
@@ -1190,11 +1201,12 @@ function update(dt) {
   if (window.Progress && state === 'play' && player) Progress.updateChests(dt); // [PROG]
   if (shake > 0) shake -= dt;
 
+  if (window.SwarmHub && SwarmHub.update(dt)) return; // [HUB] village hub owns the frame while active
   if (state === 'menu' || state === 'dead') {
     // keyboard upgrade purchase
     for (let i = 0; i < UPGRADES.length; i++) if (consume(String(i + 1))) buyUpgrade(i);
     const gp = gamepadState();
-    if (consume('Enter') || pressed.start || gp.start) { pressed.start = false; startRun(); }
+    if (consume('Enter') || pressed.start || gp.start) { pressed.start = false; if (!(state === 'menu' && window.SwarmHub && SwarmHub.fromTitle())) startRun(); } // [HUB] title Play -> Village Hub
     consume(' ');
     return;
   }
@@ -1671,7 +1683,8 @@ function drawMenu(dead) {
   }
   drawUpgradeShop(dead ? 170 : (lastSummary && lastSummary.victory ? 172 : 160)); // [L]
   const label = dead ? 'NEW RUN' : 'START RUN';
-  button(label, VW / 2 - 110, 318, 220, 54, () => startRun(), '#3f9d5a');
+  if (window.SwarmHub) SwarmHub.menuButtons(dead, label); // [HUB] title: PLAY -> hub; death: Dungeon + Return to Hub
+  else button(label, VW / 2 - 110, 318, 220, 54, () => startRun(), '#3f9d5a'); // [HUB]
   const ctl = touchMode
     ? 'Touch: left side = joystick to run   JUMP / DASH / ATTACK buttons on the right   Tap a card to buy'
     : 'Move: A/D or Arrows   Jump: Space/W/Up   Dash: Shift/K   Attack: J/X or click   Swap weapon: Q   Drop: S/Down   Buy: 1-4';
@@ -1689,6 +1702,7 @@ function render() {
   uiButtons.length = 0;
   const dpr = canvas.width / VW;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  if (window.SwarmHub && SwarmHub.isActive()) { SwarmHub.render(); return; } // [HUB]
   if (state === 'menu') { drawMenu(false); return; }
   if (state === 'dead') { drawMenu(true); return; }
   ctx.save();
@@ -1698,6 +1712,7 @@ function render() {
   drawEnemies();
   if (window.Progress) Progress.drawBossWorld(ctx, camX, camY); // [PROG] boss palette, crown, telegraph, projectiles
   drawPlayer();
+  if (window.SwarmHub) SwarmHub.drawDungeonCosmetics(ctx); // [HUB] equipped outfit tint / trail in the dungeon
   drawWeapons();
   if (window.AimHold && state === 'play') AimHold.drawWorld(ctx); // [AIM] aim line / bomb arc preview
   for (const p of particles) { ctx.globalAlpha = Math.max(0, p.life * 1.5); ctx.fillStyle = p.color; ctx.fillRect(p.x - camX - 3, p.y - camY - 3, 6, 6); }
@@ -1710,6 +1725,7 @@ function render() {
   drawHUD();
   drawTouchControls();
   if (window.AimHold && state === 'play') AimHold.drawTouch(ctx); // [AIM] attack button as aim stick
+  if (window.SwarmHub && state === 'play') SwarmHub.drawDungeonOverlay(ctx); // [HUB] post-boss Continue / Return to Village choice
 }
 
 // ---------------------------------------------------------------- loop
@@ -1781,6 +1797,7 @@ window.SwarmDepths = {
   get aim() { return window.AimHold ? { aiming: AimHold.isAiming(), dir: AimHold.dir(), stats: Object.assign({}, AimHold.stats), held: AimHold.held && AimHold.held.src } : null; }, // [AIM]
   get saw() { return saw; }, // [AIM]
   get progress() { return window.Progress || null; }, // [PROG] debug/testing
+  get gold() { return runShards; }, // [INV] Gold collected this run
   resetMeta() { meta = { shards: 0, vitality: 0, swiftness: 0, spring: 0, dash: 0, runs: 0, bestFloor: 0, totalKills: 0 }; saveMeta(); },
 };
 
@@ -1788,6 +1805,16 @@ window.SwarmDepths = {
 if (window.Progress) Progress.bind({
   player: () => player, level: () => level, swarms: () => swarms, meta: () => meta, floor: () => floor,
   damageEnemy: (m, d, k) => damageEnemy(m, d, k), particles: (x, y, c, n) => spawnParticles(x, y, c, n),
-  floater: (x, y, t, c) => floater(x, y, t, c), addGold: (n) => { runShards += n; },
+  floater: (x, y, t, c) => floater(x, y, t, c), addGold: (n) => { runShards += window.SwarmHub ? SwarmHub.goldPickup(n) : n; }, // [HUB] Gold Obtained
 });
+
+// [HUB] bridge: lets hub.js (window.SwarmHub) reach this closure's internals and drawing helpers
+window.SwarmHubBridge = { // [HUB]
+  canvas, ctx, IMG, drawImg, TILE, keys, pressed, touch, consume, uiButtons, gamepadState, safeIns,
+  text, panel, button, startRun, saveMeta, loadMeta,
+  get VW() { return VW; }, get VH() { return VH; }, get state() { return state; }, set state(v) { state = v; },
+  get meta() { return meta; }, set meta(v) { meta = v; }, get player() { return player; }, get camX() { return camX; }, get camY() { return camY; },
+  get touchMode() { return touchMode; }, enableTouch, get lastSummary() { return lastSummary; }, get runGold() { return runShards; },
+  get floor() { return floor; }, UPGRADES, upgradeCost,
+}; // [HUB]
 })();

@@ -31,8 +31,8 @@ function newRun() {
 function xpNeed(lv) { return 6 + (lv - 1) * 4; } // [PROG] LV1->2: 6 XP, then +4 per level
 function tierOf(kind) { return (R && R.tiers[kind] != null) ? R.tiers[kind] : 0; }
 function lvl() { return R ? R.level : 1; }
-function dmgMult() { return Math.pow(1.08, lvl() - 1); }            // [PROG] +8% damage per level
-function rateMult() { return Math.min(1.3, Math.pow(1.03, lvl() - 1)); } // [PROG] +3% attack rate per level, cap +30%
+function dmgMult() { return Math.pow(1.08, lvl() - 1) * (window.Inventory ? Inventory.dmgMult() : 1); } // [INV] rings / elixir            // [PROG] +8% damage per level
+function rateMult() { return Math.min(1.3, Math.pow(1.03, lvl() - 1)) * (window.Inventory ? Inventory.rateMult() : 1); } // [INV] rings // [PROG] +3% attack rate per level, cap +30%
 function moveMult() { return Math.min(1.3, Math.pow(1.03, lvl() - 1)); } // [PROG] +3% move speed per level, cap +30%
 function hpMult() { return Math.pow(1.10, lvl() - 1); }             // [PROG] +10% max HP per level
 
@@ -63,6 +63,7 @@ function onKill(m) {
 }
 function addXp(x) {
   if (!R) return;
+  if (window.Inventory) x = Inventory.scaleXp(x); // [INV] earrings
   R.xp += x; R.killsXp += x;
   let guard = 0;
   while (R.xp >= R.xpNext && guard++ < 50) { R.xp -= R.xpNext; levelUp(); }
@@ -112,7 +113,7 @@ function grantWeapon(kind, rolledTier) {
   R.tiers[kind] = cur + 1;
   return { text: RARITY[cur + 1].name + ' ' + WNAME[kind] + '!', color: RARITY[cur + 1].color };
 }
-function addGold(n) { A.addGold(n); }
+function addGold(n) { if (window.Inventory) n = Inventory.scaleGold(n); A.addGold(n); } // [INV] earrings
 
 // rarity roll weighted by floor [PROG]
 function rollRarity(floor) {
@@ -181,6 +182,7 @@ function openChest(c, forced) {
   if (forced) results.push(lootOne(tier, forced === 'saw_upgrade' ? 'saw_upgrade' : forced));
   else if (tier >= 3 && Math.random() < 0.25) { jack = true; results = jackpot(tier); }
   else { const n = chestRollCount(tier); for (let i = 0; i < n; i++) results.push(lootOne(tier)); }
+  if (window.Inventory) Inventory.onChestOpened(c, results, tier); // [INV] chance at backpack consumables + armor / accessories
   const list = results.map(r => r.text).join(', ');
   const text = (jack ? 'JACKPOT ' : '') + tname + '! ' + list;
   const color = jack ? '#ffd23f' : CHEST_TIERS[tier].text;
@@ -202,9 +204,9 @@ function rollLoot(forced) {
   if (forced && !pool.includes(forced)) kind = forced;
   const floor = A.floor();
   if (kind === 'gold') { const n = 5 + Math.floor(Math.random() * 8) + Math.floor(floor / 2); addGold(n); return { kind, text: 'Chest: +' + n + ' Gold!', short: '+' + n + ' Gold', color: '#ffe27a' }; }
-  if (kind === 'health') { const n = 15 + Math.floor(Math.random() * 6); const before = p.hp; p.hp = Math.min(p.maxHp, p.hp + n); return { kind, text: 'Chest: Health! +' + Math.round(p.hp - before) + ' HP', short: '+' + n + ' HP', color: '#ff8aa0' }; }
+  if (kind === 'health') { const n = 15 + Math.floor(Math.random() * 6); if (window.Inventory) return Inventory.chestHealth(p, n); /* [INV] */ const before = p.hp; p.hp = Math.min(p.maxHp, p.hp + n); return { kind, text: 'Chest: Health! +' + Math.round(p.hp - before) + ' HP', short: '+' + n + ' HP', color: '#ff8aa0' }; }
   if (kind === 'xp') { const n = 3 + Math.floor(Math.random() * 4); addXp(n); return { kind, text: 'Chest: +' + n + ' XP!', short: '+' + n + ' XP', color: '#8be9ff' }; }
-  if (kind === 'shield') { const n = 20 + Math.floor(Math.random() * 6); const before = R.shield; R.shield = Math.min(R.shieldMax, R.shield + n); return { kind, text: '+' + n + ' Shield!' + (R.shield === before ? ' (full)' : ''), short: '+' + n + ' Shield', color: '#6fe3ff' }; }
+  if (kind === 'shield') { const n = 20 + Math.floor(Math.random() * 6); if (window.Inventory) return Inventory.chestShield(R, n); /* [INV] */ const before = R.shield; R.shield = Math.min(R.shieldMax, R.shield + n); return { kind, text: '+' + n + ' Shield!' + (R.shield === before ? ' (full)' : ''), short: '+' + n + ' Shield', color: '#6fe3ff' }; }
   if (kind === 'saw_upgrade') { const r = grantWeapon('blade', 0); return { kind, text: 'Chest: ' + r.text, short: r.text, color: r.color }; }
   if (kind === 'upgrade') { const k = upg[Math.floor(Math.random() * upg.length)]; const r = grantWeapon(k, 0); return { kind, text: 'Chest: ' + r.text, short: r.text, color: r.color }; }
   if (CHEST_WEAPONS.includes(kind)) {
@@ -638,9 +640,9 @@ function lootOne(tier, forceKind) {
   const floor = A.floor();
   const boost = [1, 1.35, 1.75, 2.0][tier] || 1;
   if (kind === 'gold') { const n = Math.round((5 + Math.floor(Math.random() * 8) + Math.floor(floor / 6)) * boost); addGold(n); return { kind, text: '+' + n + ' Gold', color: '#ffe27a' }; }
-  if (kind === 'health') { const n = Math.round((15 + Math.floor(Math.random() * 6)) * boost); const before = p.hp; p.hp = Math.min(p.maxHp, p.hp + n); return { kind, text: '+' + Math.round(p.hp - before) + ' HP', color: '#ff8aa0' }; }
+  if (kind === 'health') { const n = Math.round((15 + Math.floor(Math.random() * 6)) * boost); if (window.Inventory) return Inventory.chestHealth(p, n); /* [INV] full HP -> store Health Potion */ const before = p.hp; p.hp = Math.min(p.maxHp, p.hp + n); return { kind, text: '+' + Math.round(p.hp - before) + ' HP', color: '#ff8aa0' }; }
   if (kind === 'xp') { const n = Math.round((3 + Math.floor(Math.random() * 4)) * boost); addXp(n); return { kind, text: '+' + n + ' XP', color: '#8be9ff' }; }
-  if (kind === 'shield') { const n = Math.round((20 + Math.floor(Math.random() * 6)) * boost); R.shield = Math.min(R.shieldMax, R.shield + n); return { kind, text: '+' + n + ' Shield', color: '#6fe3ff' }; }
+  if (kind === 'shield') { const n = Math.round((20 + Math.floor(Math.random() * 6)) * boost); if (window.Inventory) return Inventory.chestShield(R, n); /* [INV] full Shield -> store Shield Cell */ R.shield = Math.min(R.shieldMax, R.shield + n); return { kind, text: '+' + n + ' Shield', color: '#6fe3ff' }; }
   const rt = boostedRarity(floor, tier);
   if (kind === 'saw_upgrade') { const r = upOrGive('blade', rt); return { kind, text: r.text, color: r.color }; }
   if (kind === 'upgrade') { const k = upg.length ? upg[Math.floor(Math.random() * upg.length)] : 'blade'; const r = grantWeapon(k, 0); return { kind, text: r.text, color: r.color }; }
@@ -685,6 +687,7 @@ const BOSS_TYPES = [
 ];
 const BOSS_PREFIX = ['', 'Elder ', 'Abyssal ', 'Apex ', 'Overlord '];
 function bossDef(floor) {
+  if (window.SwarmBosses) return SwarmBosses.def(floor); // [BOSS30] 30 unique bosses
   const idx = Math.floor(floor / 5) - 1; // floor 5 -> 0
   const base = BOSS_TYPES[((idx % 6) + 6) % 6];
   const cycle = Math.floor(idx / 6); // 0 for floors 5..30, 1 for 35..60 ...
@@ -710,6 +713,7 @@ function setupBoss(floor) {
   const feetY = (L.ground[L.exitTx - 6] != null ? L.ground[L.exitTx - 6] : L.exitRow) * TILE;
   m.size = size; m.w = 30 * size; m.h = 26 * size;
   m.x = (L.exitTx - 6) * TILE - m.w / 2; m.y = feetY - m.h;
+  m.bossSpawnX = m.x; m.bossSpawnY = m.y; // [BOSS30] pit safety: arena spawn point for the boss rescue net
   m.hp = def.hp; m.maxHpBoss = def.hp; m.alive = true; m.gen = 0; m.boss = true; m.bossDef = def;
   m.vx = 0; m.vy = 0; m.pouncing = false; m.leapCd = 1; m.daze = 0; m.hitFlash = 0; m.touchCd = 0; m.awake = true;
   m.contactDmg = 20;
@@ -734,6 +738,7 @@ function bossShoot(kind, dx, dy, speed, grav, dmg, r) {
   bossShots.push({ kind, x: m.cx, y: m.y + m.h * 0.35, vx: dx * speed, vy: dy * speed, grav, dmg, r, t: 0, spin: 0 });
 }
 function updateBoss(dt) {
+  if (window.SwarmBosses) return SwarmBosses.update(dt, boss, A); // [BOSS30]
   if (!boss) return;
   const m = boss.m, p = A.player(), L = A.level(), def = boss.def;
   if (!m.alive) {
@@ -833,6 +838,7 @@ function onBossDead() {
   sfx('levelup');
 }
 function drawBossWorld(ctx, camX, camY) {
+  if (window.SwarmBosses) return SwarmBosses.drawWorld(ctx, camX, camY, boss); // [BOSS30]
   if (boss && boss.m.alive) {
     const m = boss.m, def = boss.def;
     const x = m.x - camX, y = m.y - camY;
@@ -884,6 +890,7 @@ function drawBossWorld(ctx, camX, camY) {
   }
 }
 function drawBossHud(ctx) {
+  if (window.SwarmBosses) return SwarmBosses.drawHud(ctx, boss); // [BOSS30]
   if (!boss || !boss.m.alive) return;
   const m = boss.m;
   const w = 380, x = ((window.SwarmDepths && SwarmDepths.VW) || 960) / 2 - w / 2, y = 90, h = 20; // [FIT] live centre

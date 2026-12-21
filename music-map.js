@@ -26,7 +26,7 @@ const TRACKS = {
 
 // ---- edit here: which track plays where -------------------------------------
 const TITLE = 'slay-the-evil';    // start menu / title screen
-const HUB = 'poor-but-happy';     // future village hub only
+const HUB = 'poor-but-happy';     // [HUB] village hub only: Holizna "Poor, But Happy" (Music.playHub)
 const FLOORS = [];                // [PROG] floors 1..150
 for (let f = 1; f <= 150; f++) FLOORS.push(f <= 50 ? 'slay-the-evil' : f <= 100 ? 'fast-fight' : 'boss-fight-2'); // [PROG] 1-50 / 51-100 / 101-150
 
