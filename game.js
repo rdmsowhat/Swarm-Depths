@@ -6,7 +6,7 @@
 
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
-const VW = 960, VH = 540;
+let VW = 960; const VH = 540; // [FIT] VW adapts (960..1400) to wide landscape screens; see setVirtualWidth
 const TILE = 48;
 const LEVEL_H = 14;
 
@@ -696,11 +696,20 @@ const touch = { joyId: null, joyOX: 0, joyOY: 0, joyDX: 0, joyDY: 0, move: 0, do
   buttons: { jump: { x: 0, y: 0, r: 46, held: false }, dash: { x: 0, y: 0, r: 38, held: false },
              attack: { x: 0, y: 0, r: 40, held: false }, swap: { x: 0, y: 0, r: 26, held: false } },
   jumpPressed: false, dashPressed: false, attackPressed: false, swapPressed: false, pointers: {} };
+// [FIT] safe-area insets (notch / Dynamic Island / home bar) in virtual px, supplied by fit.js
+function safeIns() { const s = window.SwarmSafe || {}; return { l: s.l || 0, r: s.r || 0, t: s.t || 0, b: s.b || 0 }; }
 function layoutTouch() {
-  touch.buttons.jump.x = VW - 90; touch.buttons.jump.y = VH - 100;
-  touch.buttons.dash.x = VW - 190; touch.buttons.dash.y = VH - 70;
-  touch.buttons.attack.x = VW - 110; touch.buttons.attack.y = VH - 205;
-  touch.buttons.swap.x = VW - 215; touch.buttons.swap.y = VH - 175;
+  const si = safeIns();
+  touch.buttons.jump.x = VW - 90 - si.r; touch.buttons.jump.y = VH - 100 - si.b;
+  touch.buttons.dash.x = VW - 190 - si.r; touch.buttons.dash.y = VH - 70 - si.b;
+  touch.buttons.attack.x = VW - 110 - si.r; touch.buttons.attack.y = VH - 205 - si.b;
+  touch.buttons.swap.x = VW - 215 - si.r; touch.buttons.swap.y = VH - 175 - si.b;
+}
+// [FIT] called by fit.js when the visible aspect ratio changes (live rotation)
+function setVirtualWidth(w) {
+  w = Math.max(960, Math.min(1400, w || 960));
+  if (Math.abs(w - VW) >= 0.01) VW = w;
+  layoutTouch(); // also re-runs when safe-area insets change
 }
 layoutTouch();
 function toVirtual(clientX, clientY) {
@@ -1274,6 +1283,7 @@ function update(dt) {
 
 // ---------------------------------------------------------------- rendering
 function resize() {
+  if (window.SwarmFit) { window.SwarmFit.apply(); return; } // [FIT] fit.js owns canvas sizing (visualViewport aware)
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
   const ww = window.innerWidth, wh = window.innerHeight;
   const scale = Math.min(ww / VW, wh / VH);
@@ -1542,41 +1552,60 @@ function drawPowerupCues(p, x, y, size) {
 }
 
 function drawHUD() {
+  const si = safeIns(); // [FIT] keep HUD clear of notch / home bar
   // numeric HP counter in the top-left (replaces the heart row); see hud-hp.js
+  ctx.save(); ctx.translate(si.l, si.t); // [FIT]
   if (window.Progress) Progress.drawHudTop(ctx); // [PROG] shield bar on top
   ctx.save(); if (window.Progress) ctx.translate(0, Progress.HUD_SHIFT); // [PROG] HP panel sits below the shield bar
   if (window.HpHud) window.HpHud.draw(ctx, player); // [C]
   else text('HP ' + Math.max(0, Math.round(player.hp)), 16, 34, 24, '#fff', 'left', true); // [C] fallback
   ctx.restore();
+  ctx.restore();
+  ctx.save(); ctx.translate(0, si.t); // [FIT]
   text('Floor ' + floor + ' / ' + (window.STAGES ? STAGES.count : 150), VW / 2, 32, 20, '#fff', 'center', true); // [PROG] Floor X / 150
+  ctx.restore();
+  ctx.save(); ctx.translate(-si.r, si.t); // [FIT]
   drawImg('coin', VW - 150, 12, 26, 26);
   text(String(runShards), VW - 118, 32, 20, '#ffe27a', 'left', true);
   text('Kills ' + runKills, VW - 70, 32, 16, '#ddd', 'left');
+  ctx.restore();
   // status
   let sy = window.Progress ? 92 : 52; // [PROG] status badges below shield / HP / LV+XP stack
+  ctx.save(); ctx.translate(si.l, si.t); // [FIT]
   if (window.Progress) Progress.drawHudBelow(ctx); // [PROG] LV + XP bar + toasts
+  ctx.restore();
+  ctx.save(); ctx.translate(0, si.t); // [FIT]
   if (window.Progress) Progress.drawBossHud(ctx); // [PROG] boss HP bar
+  ctx.restore();
+  ctx.save(); ctx.translate(si.l, si.t); // [FIT]
   const badge = (label, color) => { panel(12, sy, ctx.measureText(label).width + 40, 24, 'rgba(0,0,0,0.45)'); ctx.fillStyle = color; ctx.fillRect(18, sy + 6, 12, 12); text(label, 36, sy + 17, 14, '#fff'); sy += 28; };
   ctx.font = '14px "Trebuchet MS", Verdana, sans-serif';
   if (player.hasDoubleJump) badge('Double Jump', '#ffd84d');
   if (player.speedBuff > 0) badge('Speed ' + player.speedBuff.toFixed(1) + 's', '#4db8ff');
   if (player.auraTimer > 0) badge('Aura ' + player.auraTimer.toFixed(1) + 's', '#ffae3d');
   if (player.weapon) { if (window.Progress) badge(Progress.weaponLabel(player.weapon), Progress.weaponColor(player.weapon)); else badge(WEAPONS[player.weapon].name, WEAPONS[player.weapon].color); } // [PROG] rarity + name text (no icon)
+  ctx.restore();
   // dash cooldown
+  ctx.save(); ctx.translate(si.l, -si.b); // [FIT]
   const cd = Math.max(0, player.dashCd);
   text(cd > 0 ? 'Dash ' + cd.toFixed(1) + 's' : 'Dash ready', 16, VH - (touchMode ? 150 : 14), 14, cd > 0 ? '#aaa' : '#9dffbe');
+  ctx.restore();
   if (messageT > 0) {
+    ctx.save(); ctx.translate(0, si.t); // [FIT]
     ctx.globalAlpha = Math.min(1, messageT);
     ctx.font = 'bold 18px "Trebuchet MS", Verdana, sans-serif';
     const w = ctx.measureText(message).width + 36;
     panel(VW / 2 - w / 2, 50, w, 34, 'rgba(0,0,0,0.6)');
     text(message, VW / 2, 74, 18, '#fff', 'center', true);
     ctx.globalAlpha = 1;
+    ctx.restore();
   }
   // progress bar
   const prog = Math.min(1, player.x / (level.exitTx * TILE));
+  ctx.save(); ctx.translate(0, si.t); // [FIT]
   ctx.fillStyle = 'rgba(255,255,255,0.15)'; ctx.fillRect(VW / 2 - 120, 40, 240, 5);
   ctx.fillStyle = '#9dffbe'; ctx.fillRect(VW / 2 - 120, 40, 240 * prog, 5);
+  ctx.restore();
 }
 
 function drawTouchControls() {
@@ -1585,7 +1614,8 @@ function drawTouchControls() {
   ctx.globalAlpha = 0.55;
   // joystick
   const active = touch.joyId !== null;
-  const ox = active ? touch.joyOX : 120, oy = active ? touch.joyOY : VH - 110;
+  const si = safeIns(); // [FIT]
+  const ox = active ? touch.joyOX : 120 + si.l, oy = active ? touch.joyOY : VH - 110 - si.b;
   ctx.fillStyle = 'rgba(255,255,255,0.18)'; ctx.beginPath(); ctx.arc(ox, oy, 62, 0, Math.PI * 2); ctx.fill();
   ctx.strokeStyle = 'rgba(255,255,255,0.6)'; ctx.lineWidth = 3; ctx.stroke();
   const kx = ox + Math.max(-60, Math.min(60, touch.joyDX)), ky = oy + Math.max(-30, Math.min(30, touch.joyDY)) * 0.5;
@@ -1739,6 +1769,8 @@ window.SwarmDepths = {
   get camX() { return camX; },
   get projectiles() { return projectiles; },
   get camY() { return camY; },
+  get VW() { return VW; }, get VH() { return VH; }, setVirtualWidth, // [FIT] test hook / live virtual width
+  get touchButtons() { return JSON.parse(JSON.stringify(touch.buttons)); }, // [FIT] test hook
   startRun, buyUpgrade, enableTouch,
   gotoFloor(n) { floor = Math.max(1, n | 0); loadFloor(false); state = 'play'; if (window.Music) Music.floor(floor); }, // [M] debug: jump to a floor // [S] music
   killEnemy, // [M] debug/testing

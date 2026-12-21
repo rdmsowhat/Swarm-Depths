@@ -1,29 +1,54 @@
 // Swarm Depths - [FIT] auto fit-to-viewport + [MIN] desktop minimize window.
-// Loaded after game.js. The game's own resize() already letterboxes the canvas to
-// window.innerWidth/innerHeight; this file re-applies a more robust fit afterwards
-// (visualViewport aware, fractional sizes, DPR-accurate backing store) and adds the
-// desktop-only minimize control. It never touches gameplay state.
+// Loaded after game.js. fit.js is the single owner of canvas sizing: it fits the
+// canvas to the *visual* viewport (mobile browser chrome aware), positions #wrap on
+// the visual viewport, widens the virtual resolution (VW 960..1400) on wide
+// landscape screens so the game fills edge-to-edge without stretching, keeps the
+// HUD / touch controls clear of safe-area insets, and adds the desktop-only
+// minimize control. It never touches gameplay state.
 (function () {
   'use strict';
   const canvas = document.getElementById('game');
   const wrap = document.getElementById('wrap');
   if (!canvas || !wrap) return;
-  const VW = 960, VH = 540; // matches game.js virtual resolution
-  const ASPECT = VW / VH;
+  const BASE_VW = 960, VH = 540; // matches game.js virtual resolution (portrait / 16:9)
+  const MAX_VW = 1400;
 
-  // ---------------------------------------------------------------- [FIT] viewport size
-  function viewSize() {
+  // ---------------------------------------------------------------- [FIT] visual viewport rect
+  function viewRect() {
     const vv = window.visualViewport;
-    let w = window.innerWidth, h = window.innerHeight;
+    let w = window.innerWidth, h = window.innerHeight, left = 0, top = 0;
+    const dw = document.documentElement.clientWidth, dh = document.documentElement.clientHeight;
+    if (dw > 0) w = Math.min(w, dw);
+    if (dh > 0) h = Math.min(h, dh);
     // Use the visual viewport when it is smaller (mobile browser chrome / on-screen UI),
     // but ignore pinch-zoom scaling so the game doesn't jump while zoomed.
     if (vv && vv.width > 0 && vv.height > 0 && (!vv.scale || Math.abs(vv.scale - 1) < 0.01)) {
-      w = Math.min(w, vv.width); h = Math.min(h, vv.height);
+      if (vv.width < w) { w = vv.width; }
+      if (vv.height < h) { h = vv.height; }
+      left = vv.offsetLeft || 0; top = vv.offsetTop || 0;
     }
-    return { w, h };
+    return { w, h, left, top };
   }
-  function fitScale(vw, vh) { return Math.min(vw / VW, vh / VH); }
+  function viewSize() { const r = viewRect(); return { w: r.w, h: r.h }; }
   function dprNow() { return Math.max(1, Math.min(window.devicePixelRatio || 1, 3)); } // [FIT] up to 3x for crisp phones
+
+  // ---------------------------------------------------------------- [FIT] adaptive virtual width
+  // Wide landscape (phones ~19.5:9): widen VW so VW/VH equals the screen aspect -> no side bars, no stretch.
+  // Portrait, 16:9 and narrower screens keep VW = 960 (letterboxed as before).
+  function wantedVW(vw, vh) {
+    if (!(vw > 0 && vh > 0)) return BASE_VW;
+    if (vw <= vh) return BASE_VW;
+    const aspect = vw / vh;
+    if (aspect <= BASE_VW / VH + 0.002) return BASE_VW;
+    return Math.max(BASE_VW, Math.min(MAX_VW, VH * aspect));
+  }
+  let curVW = BASE_VW;
+  function syncVirtualWidth(vw, vh) {
+    const want = wantedVW(vw, vh);
+    curVW = want;
+    if (window.SwarmDepths && typeof SwarmDepths.setVirtualWidth === 'function') SwarmDepths.setVirtualWidth(want);
+  }
+  function fitScale(vw, vh) { return Math.min(vw / curVW, vh / VH); }
 
   function setCanvasSize(cssW, cssH) {
     const dpr = dprNow();
@@ -32,6 +57,44 @@
     const bw = Math.max(1, Math.round(cssW * dpr)), bh = Math.max(1, Math.round(cssH * dpr));
     if (canvas.width !== bw) canvas.width = bw;
     if (canvas.height !== bh) canvas.height = bh;
+  }
+
+  // ---------------------------------------------------------------- [FIT] safe-area insets
+  let probe = null;
+  function safeCss() {
+    if (!probe) {
+      probe = document.createElement('div');
+      probe.id = 'sd-safe-probe';
+      probe.style.cssText = 'position:fixed;left:0;top:0;width:0;height:0;visibility:hidden;pointer-events:none;' +
+        'padding-top:env(safe-area-inset-top,0px);padding-right:env(safe-area-inset-right,0px);' +
+        'padding-bottom:env(safe-area-inset-bottom,0px);padding-left:env(safe-area-inset-left,0px);';
+      document.body.appendChild(probe);
+    }
+    const cs = getComputedStyle(probe);
+    const n = v => { const x = parseFloat(v); return x > 0 ? x : 0; };
+    return { t: n(cs.paddingTop), r: n(cs.paddingRight), b: n(cs.paddingBottom), l: n(cs.paddingLeft) };
+  }
+  // Convert CSS insets to virtual px, counting only the part that overlaps the canvas
+  // (in portrait the canvas is letterboxed vertically, so the notch usually sits in the bar above it).
+  function updateSafe(cssW, cssH, scale) {
+    const s = safeCss();
+    const r = canvas.getBoundingClientRect();
+    const layW = Math.max(window.innerWidth, r.right), layH = Math.max(window.innerHeight, r.bottom);
+    const v = {
+      l: Math.max(0, s.l - r.left) / scale,
+      r: Math.max(0, s.r - (layW - r.right)) / scale,
+      t: Math.max(0, s.t - r.top) / scale,
+      b: Math.max(0, s.b - (layH - r.bottom)) / scale,
+    };
+    // clamp to sane values
+    for (const k of ['l', 'r', 't', 'b']) v[k] = Math.min(v[k], 120);
+    const prev = window.SwarmSafe;
+    window.SwarmSafe = v;
+    if (window.SwarmDepths && typeof SwarmDepths.setVirtualWidth === 'function' &&
+        (!prev || prev.l !== v.l || prev.r !== v.r || prev.t !== v.t || prev.b !== v.b)) {
+      // re-layout touch buttons with the new insets (VW unchanged -> only layout runs)
+      SwarmDepths.setVirtualWidth(curVW, true);
+    }
   }
 
   // ---------------------------------------------------------------- [MIN] state
@@ -51,11 +114,24 @@
     return true;
   }
 
+  function placeWrap(rc) {
+    // Pin #wrap to the visual viewport so browser chrome can never clip or offset it.
+    wrap.style.left = rc.left + 'px';
+    wrap.style.top = rc.top + 'px';
+    wrap.style.right = 'auto';
+    wrap.style.bottom = 'auto';
+    wrap.style.width = rc.w + 'px';
+    wrap.style.height = rc.h + 'px';
+  }
+
   function apply() {
-    const { w: vw, h: vh } = viewSize();
+    const rc = viewRect();
+    const vw = rc.w, vh = rc.h;
+    placeWrap(rc);
     if (minimized && win) {
+      syncVirtualWidth(vw, vh);
       const s = fitScale(vw, vh) * 0.4; // [MIN] ~40% of the fitted size, aspect kept
-      let cw = VW * s, ch = VH * s;
+      let cw = curVW * s, ch = VH * s;
       // never let the window exceed the viewport
       const maxW = vw - 2 * FRAME, maxH = vh - 2 * FRAME - BAR_H;
       const k = Math.min(1, maxW / cw, maxH / ch);
@@ -66,9 +142,13 @@
       win.style.left = pos.x + 'px';
       win.style.top = pos.y + 'px';
     } else {
+      syncVirtualWidth(vw, vh);
       const s = fitScale(vw, vh);
-      setCanvasSize(VW * s, VH * s); // [FIT] fills the limiting dimension, aspect kept, #wrap centers it
+      const cssW = curVW * s, cssH = VH * s;
+      setCanvasSize(cssW, cssH); // [FIT] fills the limiting dimension, aspect kept, #wrap centers it
+      updateSafe(cssW, cssH, s);
     }
+    if (window.scrollX || window.scrollY) window.scrollTo(0, 0);
   }
   function clampPos(vw, vh) {
     const ww = win.offsetWidth, wh = win.offsetHeight;
@@ -82,6 +162,13 @@
     if (rafPending) return;
     rafPending = true;
     requestAnimationFrame(() => { rafPending = false; apply(); });
+  }
+  // Mobile browsers report stale sizes right after rotation; re-check a few times.
+  let settleTimers = [];
+  function settle() {
+    schedule();
+    for (const t of settleTimers) clearTimeout(t);
+    settleTimers = [100, 300, 600, 1000].map(ms => setTimeout(apply, ms));
   }
 
   // ---------------------------------------------------------------- [MIN] DOM
@@ -119,7 +206,7 @@
 
     win = document.createElement('div'); win.id = 'sd-minwin';
     bar = document.createElement('div'); bar.id = 'sd-minbar';
-    const title = document.createElement('span'); title.textContent = 'Swarm Depths  \u2630';
+    const title = document.createElement('span'); title.textContent = 'Swarm Depths \u2630';
     restoreBtn = mkBtn('sd-restore-btn', 'Restore', 'Restore full-screen fit');
     restoreBtn.addEventListener('click', e => { e.stopPropagation(); e.preventDefault(); restore(); });
     bar.appendChild(title); bar.appendChild(restoreBtn);
@@ -164,16 +251,30 @@
     apply();
   }
 
+  // Expose the hook before the first apply so game.js resize() defers to us.
+  window.SwarmFit = {
+    apply, minimize, restore,
+    get minimized() { return minimized; },
+    get desktopUi() { return !!minBtn; },
+    get vw() { return curVW; },
+  };
+
   if (isDesktop()) buildMinUi(); // [MIN] hidden entirely on mobile/touch
 
   // ---------------------------------------------------------------- [FIT] listeners
-  window.addEventListener('resize', schedule);
-  window.addEventListener('orientationchange', () => { schedule(); setTimeout(apply, 250); setTimeout(apply, 600); });
-  window.addEventListener('pageshow', schedule);
+  window.addEventListener('resize', settle);
+  window.addEventListener('orientationchange', settle);
+  window.addEventListener('pageshow', settle);
   window.addEventListener('load', schedule);
+  if (window.screen && screen.orientation && screen.orientation.addEventListener) {
+    screen.orientation.addEventListener('change', settle);
+  }
   if (window.visualViewport) {
-    window.visualViewport.addEventListener('resize', schedule);
+    window.visualViewport.addEventListener('resize', settle);
     window.visualViewport.addEventListener('scroll', schedule);
+  }
+  if (window.ResizeObserver) {
+    try { new ResizeObserver(schedule).observe(document.documentElement); } catch (e) {}
   }
   // DPR can change when a window moves between monitors / browser zoom
   if (window.matchMedia) {
@@ -184,10 +285,4 @@
     } catch (e) {}
   }
   apply();
-
-  window.SwarmFit = { // [FIT] test hook
-    apply, minimize, restore,
-    get minimized() { return minimized; },
-    get desktopUi() { return !!minBtn; },
-  };
 })();

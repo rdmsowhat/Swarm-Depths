@@ -539,8 +539,8 @@ function drawHudBelow(ctx) {
     ctx.save(); ctx.globalAlpha = Math.min(1, t.t * 2);
     ctx.font = 'bold 18px "Trebuchet MS", Verdana, sans-serif';
     const tw = ctx.measureText(t.text).width + 32;
-    roundRect(ctx, 480 - tw / 2, ty, tw, 30, 8); ctx.fillStyle = 'rgba(0,0,0,0.65)'; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = t.color; ctx.stroke();
-    ctx.fillStyle = t.color; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(t.text, 480, ty + 15);
+    roundRect(ctx, ((window.SwarmDepths && SwarmDepths.VW) || 960) / 2 - tw / 2, ty, tw, 30, 8); // [FIT] live centre ctx.fillStyle = 'rgba(0,0,0,0.65)'; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = t.color; ctx.stroke();
+    ctx.fillStyle = t.color; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(t.text, ((window.SwarmDepths && SwarmDepths.VW) || 960) / 2, ty + 15); // [FIT]
     ctx.restore();
     ty += 34;
   }
@@ -886,7 +886,7 @@ function drawBossWorld(ctx, camX, camY) {
 function drawBossHud(ctx) {
   if (!boss || !boss.m.alive) return;
   const m = boss.m;
-  const w = 380, x = 480 - w / 2, y = 90, h = 20;
+  const w = 380, x = ((window.SwarmDepths && SwarmDepths.VW) || 960) / 2 - w / 2, y = 90, h = 20; // [FIT] live centre
   bar(ctx, x, y, w, h, m.hp / m.maxHpBoss, '#e23b4e', boss.def.name + '  \u00b7  FLOOR ' + boss.def.floor + '   ' + Math.max(0, Math.ceil(m.hp)) + '/' + m.maxHpBoss, '#fff');
 }
 
