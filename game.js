@@ -292,11 +292,40 @@ function moveX(e, dx, level) {
   }
   return blocked;
 }
+// [JUMP] ceiling-edge corner nudge: if the player's head clips only the outer <= 8px of a solid ceiling
+// and the space beside it (and at the nudged position) is open, slide sideways around the corner.
+const CORNER_NUDGE = 8;
+function ceilingCornerNudge(e, level) {
+  const top = e.y;
+  const ty0 = Math.floor(top / TILE), ty1 = Math.floor((top + e.h - 0.01) / TILE);
+  const tx0 = Math.floor(e.x / TILE), tx1 = Math.floor((e.x + e.w - 0.01) / TILE);
+  const solids = [];
+  for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) if (level.tile(tx, ty) === SOLID) solids.push([tx, ty]);
+  if (!solids.length) return false;
+  const clear = (x) => {
+    const a0 = Math.floor(x / TILE), a1 = Math.floor((x + e.w - 0.01) / TILE);
+    for (let ty = ty0; ty <= ty1; ty++) for (let tx = a0; tx <= a1; tx++) if (level.tile(tx, ty) === SOLID) return false;
+    return true;
+  };
+  const cands = [];
+  // nudge right: every clipped solid must be clipped only on the player's left side, by <= 8px
+  let right = 0, okR = true;
+  for (const [tx] of solids) { const ov = (tx + 1) * TILE - e.x; if (ov <= 0 || ov > CORNER_NUDGE || e.x + e.w <= (tx + 1) * TILE) okR = false; else right = Math.max(right, ov); }
+  if (okR && right > 0) cands.push(e.x + right + 0.01);
+  // nudge left: clipped only on the player's right side, by <= 8px
+  let left = 0, okL = true;
+  for (const [tx] of solids) { const ov = e.x + e.w - tx * TILE; if (ov <= 0 || ov > CORNER_NUDGE || e.x >= tx * TILE) okL = false; else left = Math.max(left, ov); }
+  if (okL && left > 0) cands.push(e.x - left - 0.01);
+  cands.sort((a, b) => Math.abs(a - e.x) - Math.abs(b - e.x));
+  for (const nx of cands) if (clear(nx)) { e.x = nx; return true; }
+  return false;
+}
 function moveY(e, dy, level, dropThrough) {
   const prevBottom = e.y + e.h;
   e.y += dy;
   e.onGround = false;
   let hit = null;
+  if (dy < 0 && e instanceof Player && ceilingCornerNudge(e, level)) return null; // [JUMP] slid past the ceiling corner
   const tx0 = Math.floor(e.x / TILE), tx1 = Math.floor((e.x + e.w - 0.01) / TILE);
   const ty0 = Math.floor(e.y / TILE), ty1 = Math.floor((e.y + e.h - 0.01) / TILE);
   for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) {
@@ -327,8 +356,14 @@ function groundAhead(e, level, dir) {
 function overlap(a, b) { return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y; }
 
 // ---------------------------------------------------------------- player
-const GRAVITY = 2100, MAX_FALL = 1100, RUN_SPEED = 250;
-const JUMP_VEL = -760, JUMP_CUT = -300;
+const GRAVITY = 2100, MAX_FALL = 1150, RUN_SPEED = 250; // [JUMP] faster terminal fall (was 1100)
+const JUMP_VEL = -735, JUMP_CUT = -300; // [JUMP] launch tuned for lighter rise gravity (full jump ~140px); JUMP_CUT no longer slams vy
+// [JUMP] jump-feel tuning
+const JUMP_MIN_RISE = 0.08;    // s of guaranteed rise after launch, even if Jump was already released (quick taps / buffered hops)
+const JUMP_CUT_MULT = 0.55;    // on early release after the min rise, upward speed is scaled by this (once per jump)
+const JUMP_CUT_MIN_VY = -260;  // only cut while rising faster than this
+const RISE_GRAVITY = 0.92, APEX_GRAVITY = 0.78, FALL_GRAVITY = 1.38; // [JUMP] asymmetric gravity multipliers
+const AIR_DECEL = 750;         // [JUMP] mid-air braking when the move input is released (ground stays 2400)
 const PLAYER_SCALE = 1.12; // [P] player sprite/hitbox scale (was 1.0: 30x46 hitbox, 64px sprite)
 
 class Player {
@@ -345,6 +380,7 @@ class Player {
     this.speedBuff = 0; this.auraTimer = 0; this.vitalFlash = 0;
     this.taken = [];
     this.coyote = 0; this.jumpBuffer = 0;
+    this.jumpMinT = 0; this.jumpCutDone = false; this.jumpActive = false; // [JUMP]
     this.dashTimer = 0; this.dashCd = 0; this.dashDir = 1;
     this.invuln = 0; this.anim = 0; this.alive = true;
     this.jumps = 0; this.dashes = 0;
@@ -383,7 +419,7 @@ class Player {
     const inGrace = this.edgeGrace > 0; // [B] grace from an earlier corrected knockback
     dir = pitSafeKnockDir(this, dir); // [B] near a pit edge, knock toward solid ground
     if (window.HpHud) window.HpHud.onHit(); // [C] flash/shake the HP counter
-    if (inGrace) { /* [B] edge grace: no new knockback */ } else { this.vx = dir * 260; this.vy = -320; } // [B]
+    if (inGrace) { /* [B] edge grace: no new knockback */ } else { this.vx = dir * 260; this.vy = -320; this.jumpActive = false; } // [B] // [JUMP]
     if (this.hp <= 0) { this.hp = 0; this.alive = false; }
     return true;
   }
@@ -391,8 +427,10 @@ class Player {
     if (!this.alive) return;
     const move = Math.max(-1, Math.min(1, inp.move || 0));
     this.anim += dt * Math.abs(this.vx) / 55;
-    for (const k of ['coyote', 'jumpBuffer', 'dashCd', 'invuln', 'speedBuff', 'auraTimer', 'vitalFlash', 'attackCd', 'slashTimer', 'throwTimer']) if (this[k] > 0) this[k] = Math.max(0, this[k] - dt);
+    for (const k of ['coyote', 'dashCd', 'invuln', 'speedBuff', 'auraTimer', 'vitalFlash', 'attackCd', 'slashTimer', 'throwTimer']) if (this[k] > 0) this[k] = Math.max(0, this[k] - dt);
     if (this.edgeGrace > 0) this.edgeGrace = Math.max(0, this.edgeGrace - dt); // [B]
+    if (this.jumpBuffer > 0 && !(this.dashTimer > 0)) this.jumpBuffer = Math.max(0, this.jumpBuffer - dt); // [JUMP] dash doesn't eat a buffered jump
+    if (this.jumpMinT > 0) this.jumpMinT = Math.max(0, this.jumpMinT - dt); // [JUMP]
     if (this.onGround) { this.coyote = 0.1; this.airJumps = this.hasDoubleJump ? 1 : 0; }
     if (inp.jumpPressed) this.jumpBuffer = 0.12;
     if (move) this.facing = move > 0 ? 1 : -1;
@@ -414,19 +452,32 @@ class Player {
         if (this.vx < target) this.vx = Math.min(target, this.vx + accel * dt);
         else this.vx = Math.max(target, this.vx - accel * dt);
       } else {
-        if (this.vx > 0) this.vx = Math.max(0, this.vx - 2400 * dt);
-        else if (this.vx < 0) this.vx = Math.min(0, this.vx + 2400 * dt);
+        const decel = this.onGround ? 2400 : AIR_DECEL; // [JUMP] gentle mid-air coasting, crisp ground stops
+        if (this.vx > 0) this.vx = Math.max(0, this.vx - decel * dt);
+        else if (this.vx < 0) this.vx = Math.min(0, this.vx + decel * dt);
       }
       if (this.jumpBuffer > 0) {
         if (this.coyote > 0) {
           this.vy = JUMP_VEL * this.jumpMult; this.jumpBuffer = 0; this.coyote = 0; this.onGround = false; this.jumps++;
+          this.jumpMinT = JUMP_MIN_RISE; this.jumpCutDone = false; this.jumpActive = true; // [JUMP]
         } else if (this.airJumps > 0) {
           this.vy = JUMP_VEL * 0.92 * this.jumpMult; this.airJumps--; this.jumpBuffer = 0; this.jumps++;
+          this.jumpMinT = JUMP_MIN_RISE; this.jumpCutDone = false; this.jumpActive = true; // [JUMP]
           spawnParticles(this.cx, this.y + this.h, '#ffd84d', 8);
         }
       }
-      if (!inp.jumpHeld && this.vy < JUMP_CUT) this.vy = JUMP_CUT;
-      this.vy = Math.min(MAX_FALL, this.vy + GRAVITY * dt);
+      // [JUMP] variable-height cut: after a short guaranteed rise, an early release scales upward speed once
+      // (instead of slamming vy to JUMP_CUT), so quick taps and already-released buffered jumps stay clean short hops
+      if (this.jumpActive && this.vy >= 0) this.jumpActive = false;
+      if (this.jumpActive && !this.jumpCutDone && this.jumpMinT <= 0 && !inp.jumpHeld && this.vy < JUMP_CUT_MIN_VY) {
+        this.vy *= JUMP_CUT_MULT; this.jumpCutDone = true;
+      }
+      // [JUMP] asymmetric gravity: lighter rise, apex hang while held, heavier fall
+      let g = GRAVITY;
+      if (this.vy < -80) g = GRAVITY * RISE_GRAVITY;
+      else if (Math.abs(this.vy) <= 80 && inp.jumpHeld && this.jumpActive) g = GRAVITY * APEX_GRAVITY;
+      else if (this.vy > 80) g = GRAVITY * FALL_GRAVITY;
+      this.vy = Math.min(MAX_FALL, this.vy + g * dt);
     }
     if (this.edgeGrace > 0 && this.onGround && this.vx && !this.dashing && level && !groundWithin(this, level, Math.sign(this.vx), 0.6)) this.vx = 0; // [B] edge grace: don't slide off a ledge
     if (moveX(this, this.vx * dt, level)) this.vx = 0;
@@ -785,11 +836,14 @@ if (window.PointerEvent) {
     if (e.pointerType === 'touch' || e.pointerType === 'pen') enableTouch();
     e.preventDefault();
     pointerDown(e.pointerId, toVirtual(e.clientX, e.clientY));
+    // [JUMP] keep a touch that claimed a button / joystick routed to the canvas even if the thumb slides off
+    if ((e.pointerType === 'touch' || e.pointerType === 'pen') && touch.pointers[e.pointerId]) { try { canvas.setPointerCapture?.(e.pointerId); } catch (err) { /* capture unsupported */ } }
   });
   canvas.addEventListener('pointermove', e => pointerMove(e.pointerId, toVirtual(e.clientX, e.clientY)));
   const up = e => pointerUp(e.pointerId);
   canvas.addEventListener('pointerup', up); canvas.addEventListener('pointercancel', up);
-  canvas.addEventListener('pointerleave', up);
+  // [JUMP] a captured touch sliding off the canvas is still held; only a real release ends it
+  canvas.addEventListener('pointerleave', e => { let cap = false; try { cap = !!canvas.hasPointerCapture?.(e.pointerId); } catch (err) { cap = false; } if (!cap) pointerUp(e.pointerId); });
 } else {
   canvas.addEventListener('touchstart', e => { enableTouch(); e.preventDefault(); for (const t of e.changedTouches) pointerDown('t' + t.identifier, toVirtual(t.clientX, t.clientY)); }, { passive: false });
   canvas.addEventListener('touchmove', e => { e.preventDefault(); for (const t of e.changedTouches) pointerMove('t' + t.identifier, toVirtual(t.clientX, t.clientY)); }, { passive: false });
