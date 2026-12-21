@@ -4,8 +4,8 @@
  *   title            track id for the start menu / title screen (and floor 0)
  *   hub              track id for the future village hub (not built yet)
  *   tracks[id]       { name, ogg, m4a, bpm, loopStart, loopEnd }  (seconds, inside the file)
- *   floors[i]        track id for floor i+1 (12 entries)
- *   floorTrack(n)    id for floor n; clamps to 1..12; floor 0 / title screen -> title
+ *   floors[i]        track id for floor i+1 (150 entries)
+ *   floorTrack(n)    id for floor n; clamps to 1..150; floor 0 / title screen -> title
  *
  * To swap music, edit only the TRACKS table and the FLOORS list below.
  * Every file in assets/music is a pre-trimmed seamless loop, so each track loops
@@ -27,11 +27,8 @@ const TRACKS = {
 // ---- edit here: which track plays where -------------------------------------
 const TITLE = 'slay-the-evil';    // start menu / title screen
 const HUB = 'poor-but-happy';     // future village hub only
-const FLOORS = [                  // floors 1..12
-  'slay-the-evil', 'slay-the-evil', 'slay-the-evil', 'slay-the-evil',   // 1-4
-  'fast-fight',    'fast-fight',    'fast-fight',    'fast-fight',      // 5-8
-  'boss-fight-2',  'boss-fight-2',  'boss-fight-2',  'boss-fight-2',    // 9-12
-];
+const FLOORS = [];                // [PROG] floors 1..150
+for (let f = 1; f <= 150; f++) FLOORS.push(f <= 50 ? 'slay-the-evil' : f <= 100 ? 'fast-fight' : 'boss-fight-2'); // [PROG] 1-50 / 51-100 / 101-150
 
 // ---- wiring (no need to edit) ------------------------------------------------
 const tracks = {};
@@ -42,6 +39,7 @@ for (const id of Object.keys(TRACKS)) {
 function floorTrack(floor) {
   const n = Math.floor(Number(floor));
   if (!isFinite(n) || n <= 0) return TITLE;
+  if (n % 5 === 0 && n <= FLOORS.length) return 'boss-fight-2'; // [PROG] boss floor every 5 floors
   const i = Math.min(FLOORS.length, n) - 1;
   const id = FLOORS[i];
   return tracks[id] ? id : TITLE;

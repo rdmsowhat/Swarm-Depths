@@ -46,6 +46,20 @@ const STAGES = {
     floorDef(12, { length: 162, gapSizes: [2, 3, 3], enemyGroups: 7, groupSizeMin: 9, groupSizeMax: 11, pool: [{ id: 'slime', weight: 1 }], difficulty: { hpBonus: 1, damageMult: 1, speedMult: 1.15 } }),
   ],
 };
+// [PROG] floors 13-150 generated procedurally
+for (let f = 13; f <= 150; f++) {
+  const t = (f - 12) / (150 - 12);
+  STAGES.floors.push(floorDef(f, {
+    length: Math.round(162 + 60 * t),
+    gapSizes: [2, 3, 3],
+    enemyGroups: Math.min(9, 7 + Math.floor(t * 2 + 0.001)),
+    groupSizeMin: Math.min(11, 9 + Math.floor(t * 2 + 0.001)),
+    groupSizeMax: Math.min(13, 11 + Math.floor(t * 2 + 0.001)),
+    pool: [{ id: 'slime', weight: 1 }],
+    difficulty: { hpBonus: 1 + Math.floor(t * 5 + 0.0001), damageMult: 1, speedMult: 1.15 },
+  }));
+}
+STAGES.count = 150; // [PROG] 150-floor run (was 12)
 
 // Settings for a floor number (1-based). Past the table, the last entry is reused.
 STAGES.get = function (floor) {

@@ -29,7 +29,7 @@ const BEHAVIORS = { // [M]
   // Values mirror the BLITZ block in game.js at the time of the [M] refactor; at merge the live [F] values win.
   blitz: {
     type: 'swarm',
-    speedMult: 1.5,      // [F] walk speed multiplier (was 1.0)
+    speedMult: 0.75,     // [BAL] half slime walk speed (was 1.5) // [F] walk speed multiplier (was 1.0)
     detectX: 600,        // [F] was 520
     detectY: 320,        // [F] was 300
     alertTime: 4,        // [F] was 4 s linger after losing sight // [B] blitz trim 6 -> 4 s
@@ -42,7 +42,7 @@ const BEHAVIORS = { // [M]
     pounceChanceMult: 2.0, // [F] pounce chance multiplier (was 1) // [B] blitz trim 2.75 -> 2.0
     pounceCdMin: 0.6,    // [F] was 1.1
     pounceCdRand: 0.3,   // [F] was 0.6
-    pounceVx: 300,       // [F] was 200
+    pounceVx: 165,       // [BAL] ~0.55x pounce horizontal speed (was 300) // [F] was 200
     pounceVyUp: -720, pounceVy: -520,
     hopCd: 0.3,          // [F] wall hop, was 0.8
     hopVy: -640,

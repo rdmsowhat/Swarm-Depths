@@ -77,7 +77,7 @@ window.HpHud = (() => {
     const numText = String(hp);
     ctx.fillText(numText, x + 64, y + 26);
     const numW = ctx.measureText(numText).width;
-    if (maxHp !== 100) {
+    if (true) { // [BAL] always show max HP (50/50 start)
       ctx.font = 'bold 13px "Trebuchet MS", Verdana, sans-serif';
       ctx.fillStyle = '#bbb';
       ctx.fillText('/ ' + maxHp, x + 68 + numW, y + 25);

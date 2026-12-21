@@ -101,6 +101,12 @@ const POWERUPS = {
 const WEAPONS = {
   blade: { name: 'Saw Blade', img: 'saw',  color: '#d8dde8', cooldown: 0.38 },
   bomb:  { name: 'Bomb',      img: 'bomb', color: '#ff8a3d', cooldown: 0.6 },
+  fire_staff:     { name: 'Fire Staff',      img: null, color: '#ff8a3d', cooldown: 0.45 }, // [PROG]
+  electric_staff: { name: 'Electric Staff',  img: null, color: '#7df9ff', cooldown: 0.32 }, // [PROG]
+  dagger:         { name: 'Throwing Dagger', img: null, color: '#e6ecf5', cooldown: 0.24 }, // [PROG]
+  shuriken:       { name: 'Shuriken',        img: null, color: '#cfd6e0', cooldown: 0.36 }, // [PROG]
+  hammer:         { name: 'Hammer',          img: null, color: '#8d99ab', cooldown: 0.8 },  // [PROG]
+  short_sword:    { name: 'Short Sword',     img: null, color: '#f2c14e', cooldown: 0.34 }, // [PROG]
 };
 
 class Level {
@@ -197,10 +203,8 @@ class Level {
     ['vitality', 'double_jump', 'speed'].forEach(k => {
       if (!have.has(k) && inner.length) { const s = inner[0]; this.powerups.push({ kind: k, x: (s[0] + 1) * TILE, y: s[2] * TILE - TILE * 0.55 }); }
     });
-    // weapon pickups: one of each on the safe starting stretch of every floor
-    const startRow = this.ground[3];
-    this.powerups.push({ kind: 'blade', x: 5 * TILE, y: startRow * TILE - TILE * 0.55 });
-    this.powerups.push({ kind: 'bomb', x: 6.6 * TILE, y: startRow * TILE - TILE * 0.55 });
+    // [BAL] no weapon pickups on the starting stretch any more: a run starts with the Saw (Common) only,
+    // and Bomb / other weapons come from treasure chests ([PROG]).
     this.powerups.forEach(p => { p.taken = false; p.baseY = p.y; p.t = rng.next() * 6; });
 
     const cand = segments.slice(1, -1).filter(s => s[1] - s[0] >= 5);
@@ -332,7 +336,7 @@ class Player {
     this.w = 30 * PLAYER_SCALE; this.h = 46 * PLAYER_SCALE; // [P] player drawn +12%, hitbox scaled to match
     this.x = x + 15 - this.w / 2; this.y = feetY - this.h; // [P] keep the old horizontal center and the feet anchored
     this.vx = 0; this.vy = 0; this.onGround = false; this.facing = 1;
-    this.maxHp = 100 + (meta.vitality || 0) * 20; // [C] 100 HP start, +20 per Vitality level (meta stores levels, old saves OK)
+    this.maxHp = 50 + (meta.vitality || 0) * 20; // [BAL] 50 HP start (was 100), +20 per Vitality level; grows with LV [PROG], +20 per Vitality level (meta stores levels, old saves OK)
     this.hp = this.maxHp;
     this.speedMult = 1 + 0.06 * (meta.swiftness || 0);
     this.jumpMult = 1 + 0.05 * (meta.spring || 0);
@@ -345,7 +349,7 @@ class Player {
     this.invuln = 0; this.anim = 0; this.alive = true;
     this.jumps = 0; this.dashes = 0;
     // weapons: the player keeps every weapon picked up; one is active at a time
-    this.weapons = []; this.weapon = null;
+    this.weapons = ['blade']; this.weapon = 'blade'; // [BAL] saw-only start (was no weapon, picked up at the floor start)
     this.attackCd = 0; this.slashTimer = 0; this.slashDir = 1; this.slashHits = null;
     this.throwTimer = 0; this.attacks = 0;
   }
@@ -373,6 +377,7 @@ class Player {
   }
   hurt(dmg, dir) {
     if (this.invuln > 0 || this.dashing || !this.alive) return false;
+    if (window.Progress) dmg = Progress.absorb(this, dmg); // [PROG] shield absorbs damage first
     this.hp -= dmg; this.invuln = 1.0;
     const inGrace = this.edgeGrace > 0; // [B] grace from an earlier corrected knockback
     dir = pitSafeKnockDir(this, dir); // [B] near a pit edge, knock toward solid ground
@@ -397,7 +402,7 @@ class Player {
       this.dashDir = this.facing;
       this.dashes++;
     }
-    const speed = RUN_SPEED * this.speedMult * (this.speedBuff > 0 ? 1.5 : 1);
+    const speed = RUN_SPEED * this.speedMult * (this.speedBuff > 0 ? 1.5 : 1) * (window.Progress ? Progress.moveMult() : 1); // [PROG] +3%/LV move speed
     if (this.dashTimer > 0) {
       this.dashTimer -= dt;
       this.vx = 640 * this.dashDir; this.vy = 0;
@@ -434,7 +439,7 @@ class Player {
 // ---------------------------------------------------------------- swarm enemies
 // [F] slime blitz tuning (walk/air/leap speeds ~1.5x, faster swarm commitment, eager pounce, less leap/hop hesitation)
 const BLITZ = { // [F]
-  speedMult: 1.5,      // [F] walk speed multiplier (was 1.0); not tied to hitbox size
+  speedMult: 0.75,     // [BAL] half slime walk/chase speed (was 1.5) // [F] walk speed multiplier (was 1.0); not tied to hitbox size
   detectX: 600,        // [F] was 520
   detectY: 320,        // [F] was 300
   alertTime: 4,        // [F] was 4 s linger after losing sight // [B] blitz trim 6 -> 4 s
@@ -445,7 +450,7 @@ const BLITZ = { // [F]
   pounceChanceMult: 2.0, // [F] pounce chance multiplier (was 1) // [B] blitz trim 2.75 -> 2.0
   pounceCdMin: 0.6,    // [F] was 1.1
   pounceCdRand: 0.3,   // [F] was 0.6 (post-pounce 0.6-0.9 s)
-  pounceVx: 300,       // [F] was 200
+  pounceVx: 165,       // [BAL] pounce horizontal speed ~0.55x (was 300) // [F] was 200
   hopCd: 0.3,          // [F] wall hop, was 0.8
   airSpeed: 240,       // [F] was 160
   airResponse: 2.5,    // [F] was 1.5
@@ -487,7 +492,7 @@ class Enemy {
 }
 // [M] used only if mobs.js failed to load: the original slime values
 const FALLBACK_MOB = { stats: { hp: 2, contactDamage: 20, touchCooldown: 0.8, speed: 95, speedVariance: 12, speedVariants: 3 }, // [M]
-  behavior: { speedMult: 1.5, detectX: 600, detectY: 320, alertTime: 4, initLeapScale: 0.375, leapCdInitMax: 0.8, gapLeapCd: 0.3, gapLeapVx: 345, gapLeapVy: -560, pounceRange: 180, pounceChanceMult: 2.0, pounceCdMin: 0.6, pounceCdRand: 0.3, pounceVx: 300, pounceVyUp: -720, pounceVy: -520, hopCd: 0.3, hopVy: -640, airSpeed: 240, airResponse: 2.5 }, // [M]
+  behavior: { speedMult: 0.75, detectX: 600, detectY: 320, alertTime: 4, initLeapScale: 0.375, leapCdInitMax: 0.8, gapLeapCd: 0.3, gapLeapVx: 345, gapLeapVy: -560, pounceRange: 180, pounceChanceMult: 2.0, pounceCdMin: 0.6, pounceCdRand: 0.3, pounceVx: 165, pounceVyUp: -720, pounceVy: -520, hopCd: 0.3, hopVy: -640, airSpeed: 240, airResponse: 2.5 }, // [M]
   split: { count: 2, size: 0.5, hp: 1, contactDamage: 10, shards: 0, hopVx: 130, hopVy: -300, grace: 0.3 }, drops: { shards: 1 } }; // [M]
 // [NAV] platform-smart chase: when the player is lower, walk to the nearest edge with a safe landing
 // [NAV] (or drop through a one-way platform) instead of hopping on top. Re-planned every NAV_REPLAN s by a short tile scan.
@@ -598,7 +603,7 @@ class Swarm {
         }
       } else {
         // air control toward target
-        if (chasing) m.vx += (Math.sign(dx) * m.beh.airSpeed - m.vx) * Math.min(1, dt * m.beh.airResponse); // [F] // [M]
+        if (chasing) { const airS = m.pouncing ? m.beh.airSpeed * 0.5 : m.beh.airSpeed; m.vx += (Math.sign(dx) * airS - m.vx) * Math.min(1, dt * m.beh.airResponse); } // [F] // [M] // [BAL] pounces steer toward half air speed; gap leaps keep full air speed so pits are cleared
       }
       // separation from group mates
       for (const o of alive) {
@@ -799,6 +804,8 @@ function startRun(seed) {
   meta.runs++; saveMeta();
   if (window.ItemDrops) ItemDrops.reset(); // [H] item drops
   loadFloor(true);
+  if (window.Progress) Progress.newRun(); // [PROG] LV 1, 0 shield, Common Saw only
+
   state = 'play';
   if (window.Music) Music.runStart(floor); // [S] music: title track -> this floor's battle track
 }
@@ -810,8 +817,11 @@ function loadFloor(freshPlayer) {
     player.maxHp = old.maxHp; player.hp = Math.min(player.maxHp, old.hp + 20); // [C] floor-clear heal: 1 heart = 20 HP
     player.hasDoubleJump = old.hasDoubleJump; player.taken = old.taken.slice();
     player.weapons = old.weapons.slice(); player.weapon = old.weapon;
+    if (window.Progress) Progress.restore(old, player); // [PROG]
   }
+  if (window.Progress) { Progress.carry(player, player); Progress.placeChests(level, floor, () => level.rng.next()); } // [PROG] 1-2 chests
   swarms = level.swarmSpawns.map(g => new Swarm(g, g.mob, level.stage && level.stage.difficulty)); // [M]
+  if (window.Progress && Progress.onFloorStart) Progress.onFloorStart(floor); // [PROG] boss every 5 floors, after swarms exist
   particles = []; floaters = []; projectiles = []; saw = null; // [A] saw-throw
   if (window.DamageNumbers) DamageNumbers.clear(); // [B]
   camX = 0; camY = level.pixelH - VH;
@@ -872,6 +882,10 @@ function updateWeapons(dt, inp) {
   if ((inp.attackPressed || inp.aimShot) && p.weapon && p.attackCd <= 0) { // [AIM]
     p.attacks++;
     p.attackCd = WEAPONS[p.weapon].cooldown;
+    if (window.Progress) p.attackCd = (p.weapon === 'blade' || p.weapon === 'bomb') ? (WEAPONS[p.weapon].cooldown / Progress.rateMult()) * Progress.rarityRate(p.weapon) : Progress.cooldown(p.weapon); // [PROG] rarity + LV attack rate
+    if (window.Progress && Progress.isCustom(p.weapon)) { // [PROG] staffs / dagger / shuriken / hammer / short sword
+      Progress.onAttack(p.weapon, (inp.aimShot && inp.aimShot.aim) || null);
+    } else
     if (p.weapon === 'blade') {
       // [A] saw-throw: start the wind-up; the saw leaves the hand when it ends.
       // While the saw is out (or winding up) it cannot be thrown again.
@@ -968,8 +982,8 @@ function explodeBomb(cx, cy) {
     if (!m.alive) continue;
     const mx = m.cx, my = m.y + m.h / 2;
     const d = Math.hypot(mx - cx, my - cy);
-    if (d <= BOMB_BLAST_R + Math.max(m.w, m.h) / 2) {
-      damageEnemy(m, BOMB_DMG, mx < cx ? -1 : 1);
+    if (d <= BOMB_BLAST_R * (window.Progress ? Progress.bombBlastMult() : 1) + Math.max(m.w, m.h) / 2) { // [PROG]
+      damageEnemy(m, window.Progress ? Math.round(Progress.bombDamage() * 10) / 10 : BOMB_DMG, mx < cx ? -1 : 1); // [PROG]
       if (m.alive) dazeSlime(m, cx, cy); // [B] survivors are blasted away and dazed
     }
   }
@@ -1033,7 +1047,7 @@ function updateSaw(dt) {
   saw.trail.push([saw.x + saw.w / 2, saw.y + saw.h / 2]);
   if (saw.trail.length > 7) saw.trail.shift();
   if (saw.phase === 'out') {
-    const step = SAW_SPEED * dt;
+    const step = (window.Progress ? Progress.sawSpeed() : SAW_SPEED) * dt; // [PROG]
     const aimMove = !!(saw.aimed && window.AimHold); // [AIM]
     if (aimMove) { if (AimHold.moveSaw(saw, step, sawHitsWall) === 'wall') saw.aimWall = true; } // [AIM] diagonal travel in small substeps, stops at walls
     else { // [AIM]
@@ -1043,7 +1057,7 @@ function updateSaw(dt) {
     if (!saw.hit) {
       for (const s of swarms) for (const m of s.members) {
         if (m.alive && overlap(saw, m)) {
-          damageEnemy(m, 2, saw.aimed ? (Math.sign(saw.ax) || saw.dir) : saw.dir); // first slime only // [AIM]
+          damageEnemy(m, window.Progress ? Math.round(Progress.sawDamage() * 10) / 10 : 2, saw.aimed ? (Math.sign(saw.ax) || saw.dir) : saw.dir); // first slime only // [AIM] // [PROG] rarity + LV damage
           saw.hit = true;
           saw.phase = 'return';
           spawnParticles(saw.x + saw.w / 2, saw.y + saw.h / 2, '#ffffff', 6);
@@ -1051,7 +1065,7 @@ function updateSaw(dt) {
         }
       }
     }
-    if (saw.phase === 'out' && (saw.aimWall || sawHitsWall(saw) || saw.traveled >= SAW_RANGE || saw.x < -40 || saw.x > level.pixelW + 40 || saw.y < -80 || saw.y > level.pixelH + 80)) { // [AIM] vertical exits
+    if (saw.phase === 'out' && (saw.aimWall || sawHitsWall(saw) || saw.traveled >= (window.Progress ? Progress.sawRange() : SAW_RANGE) || saw.x < -40 || saw.x > level.pixelW + 40 || saw.y < -80 || saw.y > level.pixelH + 80)) { // [AIM] vertical exits
       if (sawHitsWall(saw) && !saw.aimed) saw.x -= saw.dir * step; // [AIM] aimed saw already backed out in moveSaw
       saw.phase = 'return';
     }
@@ -1059,7 +1073,7 @@ function updateSaw(dt) {
     const tx = p.cx, ty = p.y + p.h * 0.55;
     const dx = tx - (saw.x + saw.w / 2), dy = ty - (saw.y + saw.h / 2);
     const d = Math.hypot(dx, dy) || 1;
-    const sp = Math.min(d, SAW_RETURN_SPEED * dt * (1 + Math.min(1, saw.retT = (saw.retT || 0) + dt)));
+    const sp = Math.min(d, (window.Progress ? Progress.sawReturn() : SAW_RETURN_SPEED) * dt * (1 + Math.min(1, saw.retT = (saw.retT || 0) + dt)));
     saw.x += dx / d * sp;
     saw.y += dy / d * sp;
     if (d < 22) { saw = null; spawnParticles(tx, ty, '#d8dde8', 4); }
@@ -1084,6 +1098,7 @@ function drawSaw() {
 function drawWeapons() {
   const p = player;
   drawSaw(); // [A] saw-throw
+  if (window.Progress) Progress.drawShots(ctx, camX, camY); // [PROG]
   for (const b of projectiles) {
     const cx = b.x + b.w / 2 - camX, cy = b.y + b.h / 2 - camY;
     ctx.save(); ctx.translate(cx, cy); ctx.rotate(b.spin);
@@ -1102,7 +1117,9 @@ function killEnemy(m) {
   if (shards > 0) { runShards += shards; floater(m.cx, m.y, '+' + shards, '#ffe27a'); } // [G] children drop no shard // [M]
   spawnParticles(m.cx, m.y + m.h / 2, '#9be36b', child ? 6 : 10);
   if (window.ItemDrops) ItemDrops.roll(child ? ((mdef.drops || {}).childItemSource || 'slime_child') : ((mdef.drops || {}).itemSource || 'slime'), floor, m.cx, m.y + m.h); // [H] item drops (no-op while disabled) // [M]
-  if (!child) splitSlime(m); // [G]
+  if (!child && !m.boss) splitSlime(m); // [G] // [PROG] bosses don't split
+  if (m.boss && window.Progress && Progress.onBossKilled) Progress.onBossKilled(m); // [PROG] boss rewards right away, even if the player dies on the same frame
+  if (window.Progress) Progress.onKill(m); // [PROG] XP for every slime kill (>= 1)
   if (window.SFX) SFX.play('slimeDeath'); // [X] squish on every slime kill (full-size, blitz, split children); pit falls skip killEnemy
   if (window.SlimeAnim) SlimeAnim.onDeath(m); // [ANIM] death squash corpse (visual only)
 }
@@ -1161,6 +1178,7 @@ function update(dt) {
   floaters = floaters.filter(f => f.life > 0);
   if (window.DamageNumbers) DamageNumbers.update(dt); // [B]
   if (window.ItemDrops && state === 'play') ItemDrops.update(dt, { player, level }); // [H] item drops
+  if (window.Progress && state === 'play' && player) Progress.updateChests(dt); // [PROG]
   if (shake > 0) shake -= dt;
 
   if (state === 'menu' || state === 'dead') {
@@ -1198,6 +1216,7 @@ function update(dt) {
 
   // swarms
   for (const s of swarms) s.update(dt, level, player);
+  if (window.Progress) Progress.updateBoss(dt); // [PROG] boss AI, telegraphed slam, projectiles
   const auraR = 78;
   for (const s of swarms) for (const m of s.members) {
     if (!m.alive) continue;
@@ -1365,6 +1384,7 @@ function drawLevel() {
     ctx.fillStyle = gl; ctx.fillRect(x - 30, y - 30, 60, 60);
     if (!drawImg(info.img, x - 18, y - 18, 36, 36)) { ctx.fillStyle = info.color; ctx.beginPath(); ctx.arc(x, y, 12, 0, Math.PI * 2); ctx.fill(); }
   }
+  if (window.Progress) Progress.drawChests(ctx, camX, camY); // [PROG] treasure chests
 }
 
 function drawEnemies() {
@@ -1495,9 +1515,10 @@ function drawPowerupCues(p, x, y, size) {
     if (bombWu > 0) ctx.rotate(-1.4 * bombWu); // [E] bomb wind-up: tilt back like the saw
     const aimD = window.AimHold ? AimHold.heldDir() : null; // [AIM] point the held weapon along the aim
     if (aimD) { const base = isBlade ? -0.35 : 0.15; ctx.rotate((f < 0 ? Math.atan2(aimD.y, -aimD.x) : Math.atan2(aimD.y, aimD.x)) + (isBlade ? 0.35 : -0.15) ); }
-    if (!drawImg(WEAPONS[p.weapon].img, -ws / 2, -ws / 2, ws, ws)) {
+    if (window.Progress && Progress.isCustom(p.weapon)) { Progress.drawHeld(ctx, p.weapon, ws); } // [PROG] actual staff/dagger/shuriken/hammer/sword sprite in hand
+    else if (!drawImg(WEAPONS[p.weapon].img, -ws / 2, -ws / 2, ws, ws)) {
       ctx.fillStyle = WEAPONS[p.weapon].color; ctx.beginPath(); ctx.arc(0, 0, ws / 2 - 2, 0, Math.PI * 2); ctx.fill();
-    }
+    } else if (isBlade && window.Progress) Progress.sawTrim(ctx, ws); // [PROG] rarity trim on the held saw
     ctx.restore();
   }
   // Icons floating above the head, one per active power-up, with a timer ring for timed buffs
@@ -1522,20 +1543,25 @@ function drawPowerupCues(p, x, y, size) {
 
 function drawHUD() {
   // numeric HP counter in the top-left (replaces the heart row); see hud-hp.js
+  if (window.Progress) Progress.drawHudTop(ctx); // [PROG] shield bar on top
+  ctx.save(); if (window.Progress) ctx.translate(0, Progress.HUD_SHIFT); // [PROG] HP panel sits below the shield bar
   if (window.HpHud) window.HpHud.draw(ctx, player); // [C]
   else text('HP ' + Math.max(0, Math.round(player.hp)), 16, 34, 24, '#fff', 'left', true); // [C] fallback
-  text('Floor ' + floor, VW / 2, 32, 20, '#fff', 'center', true);
+  ctx.restore();
+  text('Floor ' + floor + ' / ' + (window.STAGES ? STAGES.count : 150), VW / 2, 32, 20, '#fff', 'center', true); // [PROG] Floor X / 150
   drawImg('coin', VW - 150, 12, 26, 26);
   text(String(runShards), VW - 118, 32, 20, '#ffe27a', 'left', true);
   text('Kills ' + runKills, VW - 70, 32, 16, '#ddd', 'left');
   // status
-  let sy = 52;
+  let sy = window.Progress ? 92 : 52; // [PROG] status badges below shield / HP / LV+XP stack
+  if (window.Progress) Progress.drawHudBelow(ctx); // [PROG] LV + XP bar + toasts
+  if (window.Progress) Progress.drawBossHud(ctx); // [PROG] boss HP bar
   const badge = (label, color) => { panel(12, sy, ctx.measureText(label).width + 40, 24, 'rgba(0,0,0,0.45)'); ctx.fillStyle = color; ctx.fillRect(18, sy + 6, 12, 12); text(label, 36, sy + 17, 14, '#fff'); sy += 28; };
   ctx.font = '14px "Trebuchet MS", Verdana, sans-serif';
   if (player.hasDoubleJump) badge('Double Jump', '#ffd84d');
   if (player.speedBuff > 0) badge('Speed ' + player.speedBuff.toFixed(1) + 's', '#4db8ff');
   if (player.auraTimer > 0) badge('Aura ' + player.auraTimer.toFixed(1) + 's', '#ffae3d');
-  if (player.weapon) badge(WEAPONS[player.weapon].name, WEAPONS[player.weapon].color);
+  if (player.weapon) { if (window.Progress) badge(Progress.weaponLabel(player.weapon), Progress.weaponColor(player.weapon)); else badge(WEAPONS[player.weapon].name, WEAPONS[player.weapon].color); } // [PROG] rarity + name text (no icon)
   // dash cooldown
   const cd = Math.max(0, player.dashCd);
   text(cd > 0 ? 'Dash ' + cd.toFixed(1) + 's' : 'Dash ready', 16, VH - (touchMode ? 150 : 14), 14, cd > 0 ? '#aaa' : '#9dffbe');
@@ -1575,7 +1601,7 @@ function drawTouchControls() {
     ctx.strokeStyle = 'rgba(255,255,255,0.7)'; ctx.lineWidth = 3; ctx.stroke();
     ctx.globalAlpha = 1;
     text(label, b.x, b.y + 6, name === 'jump' ? 18 : (name === 'attack' ? 14 : (name === 'swap' ? 12 : 15)), '#fff', 'center', true);
-    if (name === 'attack' && player.weapon) drawImg(WEAPONS[player.weapon].img, b.x - 11, b.y - 32, 22, 22);
+    if (name === 'attack' && player.weapon && WEAPONS[player.weapon].img) drawImg(WEAPONS[player.weapon].img, b.x - 11, b.y - 32, 22, 22);
   }
   ctx.restore();
 }
@@ -1640,6 +1666,7 @@ function render() {
   drawBackground();
   drawLevel();
   drawEnemies();
+  if (window.Progress) Progress.drawBossWorld(ctx, camX, camY); // [PROG] boss palette, crown, telegraph, projectiles
   drawPlayer();
   drawWeapons();
   if (window.AimHold && state === 'play') AimHold.drawWorld(ctx); // [AIM] aim line / bomb arc preview
@@ -1694,7 +1721,7 @@ if (window.AimHold) AimHold.bind({
     for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) { const t = level.tile(tx, ty); if (t === SOLID || t === ONEWAY) return true; }
     return false;
   },
-  consts: () => ({ SAW_RANGE, BOMB_VX, BOMB_VY, BOMB_GRAVITY, BOMB_BLAST_R }),
+  consts: () => ({ SAW_RANGE: window.Progress ? Progress.sawRange() : SAW_RANGE, BOMB_VX, BOMB_VY, BOMB_GRAVITY, BOMB_BLAST_R }), // [PROG]
 });
 loadAssets();
 resize();
@@ -1721,6 +1748,14 @@ window.SwarmDepths = {
   step(dt) { update(dt); },
   get aim() { return window.AimHold ? { aiming: AimHold.isAiming(), dir: AimHold.dir(), stats: Object.assign({}, AimHold.stats), held: AimHold.held && AimHold.held.src } : null; }, // [AIM]
   get saw() { return saw; }, // [AIM]
+  get progress() { return window.Progress || null; }, // [PROG] debug/testing
   resetMeta() { meta = { shards: 0, vitality: 0, swiftness: 0, spring: 0, dash: 0, runs: 0, bestFloor: 0, totalKills: 0 }; saveMeta(); },
 };
+
+// [PROG] bind the progression module (chests, XP/LV, rarity tiers, shield, new weapons) to game internals
+if (window.Progress) Progress.bind({
+  player: () => player, level: () => level, swarms: () => swarms, meta: () => meta, floor: () => floor,
+  damageEnemy: (m, d, k) => damageEnemy(m, d, k), particles: (x, y, c, n) => spawnParticles(x, y, c, n),
+  floater: (x, y, t, c) => floater(x, y, t, c), addGold: (n) => { runShards += n; },
+});
 })();

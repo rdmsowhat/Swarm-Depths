@@ -237,7 +237,7 @@ A.drawWorld = function (ctx) {
   }
   const weapon = p.weapon;
   const C = a.consts();
-  if (weapon === 'blade') {
+  if (weapon !== 'bomb') { // [PROG] saw + staffs/dagger/shuriken/hammer/sword aim straight
     // straight aim line out to the saw's range, stopping at the first wall
     const sx = px + d.x * (p.w * 0.5 + 8), sy = py + d.y * (p.h * 0.3 + 6);
     let len = C.SAW_RANGE;

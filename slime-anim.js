@@ -25,7 +25,7 @@ const HOP_MIN = 2.5, HOP_MAX = 5.0;   // s between idle hops
 const HOP_DUR = 0.35, HOP_H = 7;      // s, px (x m.size)
 const DEATH_SQUASH = 0.12, DEATH_FLAT = 0.15, DEATH_FADE = 0.10;
 // [ANIM-PATROL]
-const PATROL_SPEED_MIN = 30, PATROL_SPEED_MAX = 45; // px/s
+const PATROL_SPEED_MIN = 15, PATROL_SPEED_MAX = 22.5; // px/s // [BAL] half idle patrol speed (was 30-45)
 const PATROL_LEG_MIN = 1, PATROL_LEG_MAX = 3;       // tiles
 const PATROL_PAUSE_MIN = 1, PATROL_PAUSE_MAX = 3;   // s
 const PATROL_HOME = 3;                              // tiles from home x
