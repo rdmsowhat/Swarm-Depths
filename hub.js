@@ -1277,7 +1277,7 @@ const QUESTS = [
 ];
 function questData() {
   const q = readJSON(QUEST_KEY, {}) || {};
-  return { kills: q.kills | 0, chests: q.chests | 0, bosses: q.bosses | 0, floor: q.floor | 0, claimed: q.claimed && typeof q.claimed === 'object' ? q.claimed : {} };
+  return { kills: q.kills | 0, chests: q.chests | 0, bosses: q.bosses | 0, floor: q.floor | 0, claimed: q.claimed && typeof q.claimed === 'object' ? q.claimed : {}, accepted: q.accepted && typeof q.accepted === 'object' ? q.accepted : {} }; // [QUESTFIX] accepted map
 }
 function questSave(q) { writeJSON(QUEST_KEY, q); }
 function questProgress(qd, q) { return Math.min(q.target, qd[q.stat] | 0); }
@@ -1303,6 +1303,14 @@ function claimQuest(id) {
   addGold(def.reward); beep(1200); toast('Quest complete! +' + def.reward + ' Gold', '#ffe27a');
   return true;
 }
+function acceptQuest(id) { // [QUESTFIX] Accept Quest -> Active -> Claim Gold
+  const q = questData(), def = QUESTS.find(x => x.id === id);
+  if (!def || q.claimed[id] || q.accepted[id]) return false;
+  q.accepted[id] = true; questSave(q);
+  beep(880); toast('Quest accepted: ' + def.name, '#9dffb0');
+  return true;
+}
+function questAccepted(qd, q) { return !!qd.accepted[q.id] || questProgress(qd, q) > 0; } // legacy saves with progress count as accepted
 function drawQuests(m, top) {
   const x = m.x + 16, w = m.w - 32;
   const qd = questData();
@@ -1322,8 +1330,12 @@ function drawQuests(m, top) {
     ctx.fillStyle = '#e2d3b0'; rr(bx, by, bw, 14, 7); ctx.fill();
     ctx.fillStyle = done ? '#3f9d5a' : '#3d9be0'; if (cur > 0) { rr(bx, by, Math.max(14, bw * cur / q.target), 14, 7); ctx.fill(); }
     txt(cur + ' / ' + q.target, bx + bw + 10, by + 12, 13, '#3b2208', 'left', true);
-    const label = claimed ? 'Claimed' : done ? 'Claim Gold' : 'In Progress';
-    btn(label, x + w - 150, y + 12, 136, 34, () => claimQuest(q.id), claimed ? '#8a8478' : done ? '#c8762a' : '#8a8478', claimed || !done);
+    const acc = questAccepted(qd, q); // [QUESTFIX]
+    if (claimed) btn('Claimed', x + w - 150, y + 12, 136, 34, null, '#8a8478', true);
+    else if (done) btn('Claim Gold', x + w - 150, y + 12, 136, 34, () => claimQuest(q.id), '#c8762a');
+    else if (acc) btn('Active', x + w - 150, y + 12, 136, 34, null, '#3d7fb8', true);
+    else btn('Accept Quest', x + w - 150, y + 12, 136, 34, () => acceptQuest(q.id), '#3f9d5a');
+    if (acc && !claimed && !done) { txt('Accepted', x + w - 150 + 68, y + 56, 11, '#2d6a9f', 'center', true); }
     y += rh;
   }
   ctx.restore();
@@ -1463,14 +1475,14 @@ window.SwarmHub = {
   enter, isActive, interact, startRun: () => { if (!active) enter(); leaveToRun(); },
   fromTitle, menuButtons, update, render, pointerDown, pointerMove, pointerUp,
   onRunStart, scaleDamage, goldPickup, drawDungeonCosmetics, drawDungeonOverlay,
-  closeModal, onKill, claimQuest, returnToHub:  () => returnFromRun(true),
+  closeModal, onKill, claimQuest, acceptQuest, returnToHub:  () => returnFromRun(true),
   state() {
     const n = nearNpc();
     return { active, modal, modalTab, gold: gold(), player: { x: Math.round(hp.x), y: Math.round(hp.y), onGround: hp.onGround, vx: Math.round(hp.vx) },
       near: n ? n.id : null, npcs: NPCS.map(x => ({ id: x.id, name: x.name, x: Math.round(npcX(x)) })),
       stock: (stock || []).map(s => ({ name: s.name, slot: s.slot, rarity: s.rarity, price: s.price, sold: s.sold })),
       sellable: sellableList().map(s => ({ name: s.name, slot: s.slot, rarity: s.rarity, value: s.value })),
-      purchases: readPurchases(), stash: readStash(), bossChoice: !!bossChoice, quests: (() => { const qd = questData(); return QUESTS.map(q => ({ id: q.id, name: q.name, cur: questProgress(qd, q), target: q.target, reward: q.reward, ready: questReady(qd, q), claimed: !!qd.claimed[q.id] })); })(), outfit: equippedOutfit().id, scroll, scrollMax, meta: JSON.parse(JSON.stringify(meta())),
+      purchases: readPurchases(), stash: readStash(), bossChoice: !!bossChoice, quests: (() => { const qd = questData(); return QUESTS.map(q => ({ id: q.id, name: q.name, cur: questProgress(qd, q), target: q.target, reward: q.reward, ready: questReady(qd, q), claimed: !!qd.claimed[q.id], accepted: questAccepted(qd, q) })); })(), outfit: equippedOutfit().id, scroll, scrollMax, meta: JSON.parse(JSON.stringify(meta())),
       music: window.Music ? Music.wantedTrack : null, gameState: G.state, VW: VW(), VH: VH(), toast: toastMsg };
   },
 };
@@ -1701,6 +1713,7 @@ pointerDown = function (id, p) {
   if (!active) return false;
   if (modal) {
     for (const b of G.uiButtons) if (inRect(p, b)) return false;
+    if (!inRect(p, modalRect())) { closeModal(); return true; } // [QUESTFIX] tap outside closes the modal
     drag = { id, y: p.y, s: scroll };
     return true;
   }
@@ -1997,7 +2010,7 @@ function drawForge(d) {
   cagedLamp(x + w - 40, y + 126, 2);
   stencilSign(x + w / 2, y + 60, 'FORGE', 120, 1);
 }
-function drawQuests(d) {
+function drawTownQuestBoard(d) { // [QUESTFIX] was drawQuests(d): shadowed the Quest Board modal's drawQuests(m, top)
   const { x, y, w, h } = d, bot = y + h;
   shadowBlob(x, y, w, h);
   roofTop(x, y, w, 60, '#33302c', true);
@@ -2442,7 +2455,7 @@ render = function () {
   const near = nearNpc();
   // y-sorted drawables
   const list = [];
-  for (const k in DISTRICTS) { const d = DISTRICTS[k]; list.push({ y: d.y + d.h, f: () => { if (k === 'blacksmith') drawForge(d); else if (k === 'elder') drawQuests(d); else if (k === 'trainer') drawTrain(d); else if (k === 'tailor') drawSkins(d); else if (k === 'merchant') drawShop(d); else drawAbyss(d); } }); }
+  for (const k in DISTRICTS) { const d = DISTRICTS[k]; list.push({ y: d.y + d.h, f: () => { if (k === 'blacksmith') drawForge(d); else if (k === 'elder') drawTownQuestBoard(d); else if (k === 'trainer') drawTrain(d); else if (k === 'tailor') drawSkins(d); else if (k === 'merchant') drawShop(d); else drawAbyss(d); } }); }
   for (const p of PROPS) list.push({ y: p.y, f: () => drawProp(p) });
   for (const n of NPCS) if (n.id !== 'portal') list.push({ y: npcWY(n), f: () => drawTownNpc(n) });
   list.push({ y: feetY(), f: drawTownPlayer });

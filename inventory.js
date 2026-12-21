@@ -16,7 +16,7 @@ const WEAPON_IDS = ['blade', 'bomb', 'fire_staff', 'electric_staff', 'dagger', '
 const WNAME = { blade: 'Saw', bomb: 'Bomb', fire_staff: 'Fire Staff', electric_staff: 'Electric Staff', dagger: 'Throwing Dagger', shuriken: 'Shuriken', hammer: 'Hammer', short_sword: 'Short Sword' };
 const WDESC = {
   blade: 'Throws a spinning saw that returns to your hand.', bomb: 'Lobs a bomb that explodes on impact.',
-  fire_staff: 'Shoots a fireball that burns slimes.', electric_staff: 'Fires fast electric bolts.',
+  fire_staff: 'Shoots a fireball that explodes on impact for splash damage, with a 5% chance to burn enemies over time.', electric_staff: 'Fires fast electric bolts that chain lightning to nearby enemies, dealing half damage on each jump.',
   dagger: 'Quick throwing daggers.', shuriken: 'Spinning stars that pierce slimes.',
   hammer: 'Heavy arcing hammer with big knockback.', short_sword: 'Fast melee slash in front of you.',
 };

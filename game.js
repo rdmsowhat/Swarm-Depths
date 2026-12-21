@@ -903,6 +903,7 @@ function loadFloor(freshPlayer) {
   camX = 0; camY = level.pixelH - VH;
   if (window.SwarmHub) SwarmHub.onRunStart(false); // [HUB] re-apply meta ranks on later floors
   showMessage('Floor ' + floor + '  -  seed ' + runSeed);
+  exitUnlocked = aliveMobCount() === 0; exitLockMsgT = 0; // [GATE] a floor that starts with no mobs is open right away
 }
 function endRun(victory) {
   victory = !!victory; // [M]
@@ -1209,6 +1210,19 @@ function killEnemy(m) {
 // alive = false directly, so they never split.
 const pendingSplits = []; // [G]
 function flushSplits() { for (const c of pendingSplits) c.group.members.push(c); pendingSplits.length = 0; } // [G]
+
+// [GATE] exit gate: the green EXIT door only clears a floor once every mob on it is defeated
+let exitUnlocked = false;   // [GATE] per floor: true once the floor has no living mobs
+let exitLockMsgT = 0;       // [GATE] rate limit for the locked-exit message
+function aliveMobCount() { // [GATE]
+  let n = 0;
+  for (const s of swarms) for (const m of s.members) {
+    if (m.alive) n++;
+    else if (m.boss && m.hp > 0) n++; // [GATE] boss knocked into a pit with HP left is rescued by bosses.js, so it still counts
+  }
+  for (const c of pendingSplits) if (c.alive) n++; // [GATE] split children not yet joined to their swarm
+  return n;
+}
 function splitSlime(m) {
   const sw = m.group;
   if (!sw || !sw.members) return;
@@ -1331,8 +1345,20 @@ function update(dt) {
 
   if (!player.alive) { endRun(false); return; }
 
+  // [GATE] unlock notification on the frame the last mob dies
+  if (exitLockMsgT > 0) exitLockMsgT -= dt;
+  if (!exitUnlocked && aliveMobCount() === 0) {
+    exitUnlocked = true;
+    showMessage('All mobs defeated! Exit unlocked!');
+    const gx = level.exitRect();
+    spawnParticles(gx.x + gx.w / 2, gx.y + gx.h / 2, '#9dffbe', 18);
+  }
+
   const ex = level.exitRect();
-  if (overlap(player, ex)) {
+  if (overlap(player, ex) && aliveMobCount() > 0) { // [GATE] locked: stay on this floor
+    const rem = aliveMobCount();
+    if (exitLockMsgT <= 0) { showMessage('Defeat all mobs first! (' + rem + ' left)'); exitLockMsgT = 1.2; }
+  } else if (overlap(player, ex)) {
     floorsCleared++;
     if (window.STAGES && floor >= STAGES.count) { // [M] last stage cleared: the run is won
       if (window.ItemDrops) ItemDrops.roll('floor_clear', floor, player.cx, player.y + player.h); // [H]
@@ -1449,12 +1475,29 @@ function drawLevel() {
   // exit door
   const ex = level.exitRect();
   const dx = level.exitTx * TILE - camX, dy = (level.exitRow - 2) * TILE - camY;
+  const gateRem = aliveMobCount(); // [GATE]
+  if (gateRem > 0) { // [GATE] locked / sealed door: muted red glow, iron bars and a red cross
+    const glow = ctx.createRadialGradient(dx + TILE / 2, dy + TILE, 5, dx + TILE / 2, dy + TILE, 70);
+    glow.addColorStop(0, 'rgba(200,60,50,0.28)'); glow.addColorStop(1, 'rgba(200,60,50,0)');
+    ctx.fillStyle = glow; ctx.fillRect(dx - 80, dy - 40, TILE + 160, TILE * 2 + 80);
+    if (!drawImg('door_ot', dx, dy, TILE, TILE)) { ctx.fillStyle = '#6b3a36'; ctx.fillRect(dx, dy, TILE, TILE); }
+    if (!drawImg('door_ob', dx, dy + TILE, TILE, TILE)) { ctx.fillStyle = '#5a2f2c'; ctx.fillRect(dx, dy + TILE, TILE, TILE); }
+    ctx.fillStyle = 'rgba(90,20,20,0.5)'; ctx.fillRect(dx + 4, dy + 4, TILE - 8, TILE * 2 - 4); // iron / red tint
+    ctx.fillStyle = '#8d99ab'; // iron bars
+    for (let i = 0; i < 3; i++) ctx.fillRect(dx + 12 + i * 16, dy + 6, 5, TILE * 2 - 8);
+    ctx.fillRect(dx + 8, dy + TILE * 0.6, TILE - 16, 5); ctx.fillRect(dx + 8, dy + TILE * 1.4, TILE - 16, 5);
+    ctx.strokeStyle = '#ff5a4a'; ctx.lineWidth = 4; ctx.lineCap = 'round'; // red cross seal
+    ctx.beginPath(); ctx.moveTo(dx + 10, dy + 14); ctx.lineTo(dx + TILE - 10, dy + TILE * 2 - 10);
+    ctx.moveTo(dx + TILE - 10, dy + 14); ctx.lineTo(dx + 10, dy + TILE * 2 - 10); ctx.stroke();
+    text('LOCKED (' + gateRem + ')', dx + TILE / 2, dy - 8, 14, '#ff8b7b', 'center', true);
+  } else {
   const glow = ctx.createRadialGradient(dx + TILE / 2, dy + TILE, 5, dx + TILE / 2, dy + TILE, 80);
   glow.addColorStop(0, 'rgba(120,255,160,0.35)'); glow.addColorStop(1, 'rgba(120,255,160,0)');
   ctx.fillStyle = glow; ctx.fillRect(dx - 80, dy - 40, TILE + 160, TILE * 2 + 80);
   if (!drawImg('door_ot', dx, dy, TILE, TILE)) { ctx.fillStyle = '#3b8f5a'; ctx.fillRect(dx, dy, TILE, TILE); }
   if (!drawImg('door_ob', dx, dy + TILE, TILE, TILE)) { ctx.fillStyle = '#2f7a4a'; ctx.fillRect(dx, dy + TILE, TILE, TILE); }
   text('EXIT', dx + TILE / 2, dy - 8, 14, '#9dffbe', 'center', true);
+  }
 
   // power-ups
   for (const p of level.powerups) {
@@ -1636,6 +1679,19 @@ function drawHUD() {
   ctx.restore();
   ctx.save(); ctx.translate(0, si.t); // [FIT]
   text('Floor ' + floor + ' / ' + (window.STAGES ? STAGES.count : 150), VW / 2, 32, 20, '#fff', 'center', true); // [PROG] Floor X / 150
+  { // [GATE] remaining-mobs pill beside the Floor label
+    const rem = aliveMobCount();
+    const label = rem > 0 ? 'Mobs: ' + rem : 'EXIT OPEN';
+    ctx.font = 'bold 20px "Trebuchet MS", Verdana, sans-serif';
+    const fw = ctx.measureText('Floor ' + floor + ' / ' + (window.STAGES ? STAGES.count : 150)).width;
+    const pw = ctx.measureText(label).width + 18, ph = 22;
+    const px = VW / 2 + fw / 2 + 12, py = 13;
+    ctx.fillStyle = 'rgba(0,0,0,0.55)'; ctx.beginPath();
+    ctx.moveTo(px + ph / 2, py); ctx.arcTo(px + pw, py, px + pw, py + ph, ph / 2); ctx.arcTo(px + pw, py + ph, px, py + ph, ph / 2);
+    ctx.arcTo(px, py + ph, px, py, ph / 2); ctx.arcTo(px, py, px + pw, py, ph / 2); ctx.closePath(); ctx.fill();
+    ctx.lineWidth = 1.5; ctx.strokeStyle = rem > 0 ? '#ff8b7b' : '#9dffbe'; ctx.stroke();
+    text(label, px + pw / 2, py + 16, 13, rem > 0 ? '#ffb39f' : '#9dffbe', 'center', true);
+  }
   ctx.restore();
   ctx.save(); ctx.translate(-si.r, si.t); // [FIT]
   drawImg('coin', VW - 150, 12, 26, 26);
@@ -1787,7 +1843,7 @@ function drawMenu(dead) {
     ? 'Touch: left side = joystick to run   JUMP / DASH / ATTACK buttons on the right   Tap a card to buy'
     : 'Move: A/D or Arrows   Jump: Space/W/Up   Dash: Shift/K   Attack: J/X or click   Swap weapon: Q   Drop: S/Down   Buy: 1-4';
   text(ctl, VW / 2, 410, 15, '#eee', 'center');
-  text('Reach the green EXIT door to clear a floor. Dash through slimes or hit them with your weapons.', VW / 2, 436, 15, '#bbb', 'center'); // [C2]
+  text('Defeat all mobs to unlock the green EXIT door. Dash through slimes or hit them with your weapons.', VW / 2, 436, 15, '#bbb', 'center'); // [C2]
   if (!touchMode) text('Gamepad: stick run, A jump, B/X dash, Y attack, LB/RB swap weapon', VW / 2, 492, 13, '#999', 'center');
   text('Power-ups: Vitality Gem (stat)  -  Double Jump (ability)  -  Swift Boots & Attack Aura (timed buffs)', VW / 2, 460, 15, '#bbb', 'center');
   text('Weapons: Saw Blade (thrown, returns to hand)  -  Bomb (thrown, arcs forward). Keep both; the newest pickup is active.', VW / 2, 478, 14, '#bbb', 'center');
@@ -1888,6 +1944,8 @@ window.SwarmDepths = {
   startRun, buyUpgrade, enableTouch,
   gotoFloor(n) { floor = Math.max(1, n | 0); loadFloor(false); state = 'play'; if (window.Music) Music.floor(floor); }, // [M] debug: jump to a floor // [S] music
   killEnemy, // [M] debug/testing
+  aliveMobs: () => aliveMobCount(), // [GATE] test hook: living mobs on this floor (incl. boss, summons, split children)
+  get exitUnlocked() { return exitUnlocked; }, // [GATE]
   get stageCount() { return window.STAGES ? STAGES.count : null; }, // [M]
   press(k) { pressed[k] = true; keys[k] = true; },
   release(k) { keys[k] = false; },

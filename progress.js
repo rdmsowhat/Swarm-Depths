@@ -363,8 +363,10 @@ function updateShots(dt) {
     if (s.kind === 'fire_staff' && Math.random() < 0.8) A.particles(s.x, s.y, Math.random() < 0.5 ? '#ff8a2a' : '#ffd24d', 1);
     if (s.kind === 'electric_staff' && Math.random() < 0.7) A.particles(s.x, s.y, Math.random() < 0.5 ? '#7df9ff' : '#fff36b', 1);
     const inTile = L.tile(Math.floor(s.x / TILE), Math.floor(s.y / TILE));
-    if (tileBlocks(s.x, s.y) || (s.grav && s.vy > 0 && inTile === 2) || s.y > L.pixelH + 40 || s.x < -40 || s.x > L.pixelW + 40 || s.t > 3) {
-      s.alive = false; burst(s.x, s.y, s.kind, s.tier); if (s.kind === 'hammer') sfx('thud'); continue;
+    if (tileBlocks(s.x, s.y) || ((s.grav || s.kind === 'fire_staff') && s.vy > 0 && inTile === 2) || s.y > L.pixelH + 40 || s.x < -40 || s.x > L.pixelW + 40 || s.t > 3) {
+      s.alive = false; burst(s.x, s.y, s.kind, s.tier); if (s.kind === 'hammer') sfx('thud');
+      if (s.kind === 'fire_staff' && (tileBlocks(s.x, s.y) || (s.grav && s.vy > 0 && inTile === 2))) fireSplash(s, s.x, s.y, null); // [STAFF] wall/floor/platform impact splash
+      continue;
     }
     for (const sw of A.swarms()) for (const m of sw.members) {
       if (!m.alive || s.hits.has(m)) continue;
@@ -372,6 +374,8 @@ function updateShots(dt) {
         s.hits.add(m);
         const dir = Math.sign(s.vx) || 1;
         A.damageEnemy(m, Math.max(1, Math.round(s.dmg * 10) / 10), dir);
+        if (s.kind === 'fire_staff') fireSplash(s, s.x, s.y, m); // [STAFF] splash + 5% burn rolls
+        else if (s.kind === 'electric_staff') chainLightning(m, Math.max(1, Math.round(s.dmg * 10) / 10)); // [STAFF] chain lightning
         if (s.kind === 'hammer' && m.alive) { m.vx = dir * (420 + 60 * s.tier); m.vy = Math.min(m.vy, -260); }
         burst(s.x, s.y, s.kind, s.tier);
         if (s.kind === 'hammer') sfx('thud');
@@ -383,6 +387,149 @@ function updateShots(dt) {
   shots = shots.filter(s => s.alive);
   for (const b of bursts) b.t += dt;
   bursts = bursts.filter(b => b.t < b.life);
+  updateStaffFx(dt); // [STAFF] burn DoT + effect timers
+}
+
+// ---------------------------------------------------------------- [STAFF] Fire Staff splash + burn, Electric Staff chain lightning
+const FIRE_SPLASH_R = 92;      // px splash radius around a fireball impact (enemy or wall/floor/platform)
+const FIRE_SPLASH_FRAC = 0.6;  // splash = 60% of the fireball's hit damage (min 1)
+const BURN_CHANCE = 0.05;      // 5% chance per Fire Staff hit (direct or splash)
+const BURN_TIME = 3.0, BURN_TICK = 0.6, BURN_FRAC = 0.25; // 3 s, tick every 0.6 s (5 ticks), 25% of hit damage per tick (min 1)
+const CHAIN_RANGE = 200;       // px between enemy centres for a lightning jump
+const CHAIN_MAX_TARGETS = 6;   // first target + up to 5 jumps
+const CHAIN_MIN_DMG = 0.5;     // stop chaining once the next jump would deal < 0.5
+let fireBooms = [];  // expanding fireball explosion rings
+let arcs = [];       // chain lightning arcs
+let staffLevel = null;
+const r1 = v => Math.round(v * 10) / 10;
+function allEnemies() { const out = []; for (const sw of A.swarms()) for (const m of sw.members) out.push(m); return out; }
+function ecy(m) { return m.y + m.h / 2; }
+// distance from point to enemy hitbox (0 if inside)
+function boxDist(x, y, m) { const dx = Math.max(m.x - x, 0, x - (m.x + m.w)), dy = Math.max(m.y - y, 0, y - (m.y + m.h)); return Math.hypot(dx, dy); }
+function fireBoom(x, y) {
+  fireBooms.push({ x, y, t: 0, life: 0.36 });
+  for (const c of ['#ffb347', '#ff5a1f', '#ffe27a', '#ff7a2a']) A.particles(x, y, c, 8);
+}
+function tryBurn(m, hitDmg) {
+  if (!m.alive || Math.random() >= BURN_CHANCE) return false;
+  const tickDmg = Math.max(1, r1(hitDmg * BURN_FRAC));
+  if (m.burn) { m.burn.t = BURN_TIME; m.burn.tickDmg = Math.max(m.burn.tickDmg, tickDmg); } // refresh duration
+  else m.burn = { t: BURN_TIME, next: BURN_TICK, tickDmg, fx: 0 };
+  A.floater(m.cx, m.y - 14, 'BURN!', '#ff8a2a');
+  A.particles(m.cx, m.y + m.h * 0.4, '#ff7a2a', 6);
+  return true;
+}
+// primary = directly hit enemy (already took full damage) or null for a wall/floor impact
+function fireSplash(s, x, y, primary) {
+  const hitDmg = Math.max(1, r1(s.dmg));
+  fireBoom(x, y);
+  if (primary) tryBurn(primary, hitDmg);
+  const splash = Math.max(1, r1(hitDmg * FIRE_SPLASH_FRAC));
+  for (const m of allEnemies()) {
+    if (!m.alive || m === primary) continue; // primary never takes splash on the same impact
+    if (boxDist(x, y, m) > FIRE_SPLASH_R) continue;
+    A.damageEnemy(m, splash, Math.sign(m.cx - x) || 1);
+    tryBurn(m, hitDmg);
+  }
+}
+function chainLightning(first, dmg) {
+  const hit = new Set([first]);
+  let cur = first, cd = dmg;
+  for (let n = 1; n < CHAIN_MAX_TARGETS; n++) {
+    const next = r1(cd * 0.5);
+    if (next <= 0) break; // damage decayed below 1-decimal precision
+    let best = null, bd = Infinity;
+    for (const m of allEnemies()) {
+      if (!m.alive || hit.has(m)) continue;
+      const d = Math.hypot(m.cx - cur.cx, ecy(m) - ecy(cur));
+      if (d <= CHAIN_RANGE + (Math.max(m.w, m.h) + Math.max(cur.w, cur.h)) * 0.25 && d < bd) { bd = d; best = m; }
+    }
+    if (!best) break;
+    arcs.push({ x1: cur.cx, y1: ecy(cur), x2: best.cx, y2: ecy(best), t: 0, life: 0.22, seed: Math.random() * 100 });
+    A.particles(best.cx, ecy(best), '#7df9ff', 6); A.particles(best.cx, ecy(best), '#ffffff', 4);
+    A.damageEnemy(best, next, Math.sign(best.cx - cur.cx) || 1);
+    hit.add(best); cur = best; cd = next;
+  }
+}
+function updateStaffFx(dt) {
+  const L = A.level();
+  if (L !== staffLevel) { // floor changed: drop leftover staff effects
+    staffLevel = L; fireBooms = []; arcs = [];
+    for (const m of allEnemies()) if (m.burn) m.burn = null;
+  }
+  for (const m of allEnemies()) {
+    const b = m.burn; if (!b) continue;
+    if (!m.alive) { m.burn = null; continue; } // dead enemies drop burn state
+    b.t -= dt; b.next -= dt; b.fx += dt;
+    while (b.next <= 1e-9 && m.alive) {
+      b.next += BURN_TICK;
+      A.damageEnemy(m, b.tickDmg, 0);
+      A.particles(m.cx, m.y, '#ff9a3a', 3);
+    }
+    if (!m.alive || b.t <= 1e-9) m.burn = null;
+    else if (Math.random() < 0.5) A.particles(m.cx + (Math.random() - 0.5) * m.w, m.y + m.h * 0.3, Math.random() < 0.5 ? '#ff8a2a' : '#ffd24d', 1);
+  }
+  for (const f of fireBooms) f.t += dt;
+  fireBooms = fireBooms.filter(f => f.t < f.life);
+  for (const a of arcs) a.t += dt;
+  arcs = arcs.filter(a => a.t < a.life);
+}
+function drawStaffFx(ctx, camX, camY) {
+  const now = performance.now() / 1000;
+  for (const m of allEnemies()) {
+    if (!m.alive || !m.burn) continue;
+    const cx = m.cx - camX, cy = ecy(m) - camY, rr = Math.max(m.w, m.h) * 0.75 + 4;
+    const fl = 0.75 + 0.25 * Math.sin(now * 22 + m.cx);
+    ctx.save();
+    const g = ctx.createRadialGradient(cx, cy, rr * 0.2, cx, cy, rr * 1.25);
+    g.addColorStop(0, 'rgba(255,140,40,' + (0.38 * fl).toFixed(3) + ')'); g.addColorStop(1, 'rgba(255,80,20,0)');
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx, cy, rr * 1.25, 0, Math.PI * 2); ctx.fill();
+    // small flame icon above the enemy
+    const ix = cx, iy = m.y - camY - 10 - 2 * fl;
+    ctx.fillStyle = '#ff5a1f'; ctx.beginPath(); ctx.moveTo(ix, iy - 9); ctx.quadraticCurveTo(ix + 6, iy - 2, ix + 4, iy + 3); ctx.quadraticCurveTo(ix, iy + 6, ix - 4, iy + 3); ctx.quadraticCurveTo(ix - 6, iy - 2, ix, iy - 9); ctx.fill();
+    ctx.fillStyle = '#ffe27a'; ctx.beginPath(); ctx.arc(ix, iy + 1.5, 2.2, 0, Math.PI * 2); ctx.fill();
+    // flickering flames rising off the body
+    for (let i = 0; i < 3; i++) {
+      const ph = (now * 2.2 + i * 0.37 + m.cx * 0.01) % 1;
+      const fx = cx + (i - 1) * m.w * 0.28 + Math.sin(now * 9 + i) * 2, fy = m.y - camY + m.h * 0.35 - ph * (m.h * 0.9 + 8);
+      ctx.globalAlpha = (1 - ph) * 0.9;
+      ctx.fillStyle = i === 1 ? '#ffd24d' : '#ff7a2a';
+      ctx.beginPath(); ctx.ellipse(fx, fy, 3.2 * (1 - ph * 0.6), 6 * (1 - ph * 0.5), 0, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.restore();
+  }
+  for (const f of fireBooms) {
+    const k = f.t / f.life, x = f.x - camX, y = f.y - camY;
+    ctx.save();
+    const rad = 10 + (FIRE_SPLASH_R - 10) * Math.sqrt(k);
+    const g = ctx.createRadialGradient(x, y, 1, x, y, rad);
+    g.addColorStop(0, 'rgba(255,240,170,' + (0.85 * (1 - k)).toFixed(3) + ')'); g.addColorStop(0.6, 'rgba(255,120,30,' + (0.55 * (1 - k)).toFixed(3) + ')'); g.addColorStop(1, 'rgba(255,60,10,0)');
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, rad, 0, Math.PI * 2); ctx.fill();
+    ctx.globalAlpha = 1 - k; ctx.strokeStyle = '#ffb347'; ctx.lineWidth = 5 * (1 - k) + 1;
+    ctx.beginPath(); ctx.arc(x, y, rad, 0, Math.PI * 2); ctx.stroke();
+    ctx.strokeStyle = '#fff1b0'; ctx.lineWidth = 2 * (1 - k) + 0.5;
+    ctx.beginPath(); ctx.arc(x, y, rad * 0.7, 0, Math.PI * 2); ctx.stroke();
+    ctx.restore();
+  }
+  for (const a of arcs) {
+    const k = a.t / a.life;
+    const x1 = a.x1 - camX, y1 = a.y1 - camY, x2 = a.x2 - camX, y2 = a.y2 - camY;
+    const len = Math.hypot(x2 - x1, y2 - y1) || 1, nx = -(y2 - y1) / len, ny = (x2 - x1) / len;
+    const segs = Math.max(4, Math.min(12, Math.round(len / 18)));
+    const pts = [[x1, y1]];
+    for (let i = 1; i < segs; i++) {
+      const f = i / segs; const j = Math.sin(a.seed + i * 2.7 + Math.floor(a.t * 60) * 1.3) * 9;
+      pts.push([x1 + (x2 - x1) * f + nx * j, y1 + (y2 - y1) * f + ny * j]);
+    }
+    pts.push([x2, y2]);
+    ctx.save(); ctx.globalAlpha = 1 - k * 0.85; ctx.lineJoin = 'miter'; ctx.lineCap = 'round';
+    ctx.shadowColor = '#7df9ff'; ctx.shadowBlur = 10;
+    ctx.strokeStyle = '#4fc3ff'; ctx.lineWidth = 5;
+    ctx.beginPath(); pts.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.stroke();
+    ctx.shadowBlur = 0; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2;
+    ctx.beginPath(); pts.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.stroke();
+    ctx.restore();
+  }
 }
 function updateSlash(dt) { if (slash) { slash.t += dt; if (slash.t > slash.life) slash = null; } }
 function swordSlash(aim) {
@@ -473,6 +620,7 @@ function drawHeld(ctx, kind, size) {
   ctx.restore();
 }
 function drawShots(ctx, camX, camY) {
+  drawStaffFx(ctx, camX, camY); // [STAFF] burn glow/flames, fireball explosions, chain arcs
   for (const s of shots) {
     const x = s.x - camX, y = s.y - camY, rc = RARITY[s.tier].color;
     ctx.save();
@@ -937,6 +1085,7 @@ return {
   get run() { return R; },
   get chests() { return chests; },
   get shots() { return shots; },
+  get staffFx() { return { fireBooms, arcs, FIRE_SPLASH_R, BURN_CHANCE, CHAIN_RANGE }; }, // [STAFF] debug/testing
   sfxLog,
   onBossKilled(m) { if (boss && boss.m === m && !bossDead) onBossDead(); },
   onFloorStart(floor) { setupBoss(floor); }, // [PROG] call AFTER swarms are created

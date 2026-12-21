@@ -31,19 +31,19 @@ const STAGES = {
   bossFloors: [],
   floors: [
     // floor, length (tiles), pits, enemy groups, group size, pool, difficulty
-    floorDef(1,  { length: 98,  gapSizes: [2, 2, 3], enemyGroups: 3, groupSizeMin: 4, groupSizeMax: 6, pool: [{ id: 'slime', weight: 1 }], difficulty: { hpBonus: 0, damageMult: 1, speedMult: 1 } }),
-    floorDef(2,  { length: 106, gapSizes: [2, 2, 3], enemyGroups: 4, groupSizeMin: 5, groupSizeMax: 7, pool: [{ id: 'slime', weight: 1 }], difficulty: { hpBonus: 0, damageMult: 1, speedMult: 1 } }),
-    floorDef(3,  { length: 114, gapSizes: [2, 3, 3], enemyGroups: 5, groupSizeMin: 6, groupSizeMax: 8, pool: [{ id: 'slime', weight: 1 }], difficulty: { hpBonus: 0, damageMult: 1, speedMult: 1 } }),
-    floorDef(4,  { length: 122, gapSizes: [2, 3, 3], enemyGroups: 5, groupSizeMin: 7, groupSizeMax: 9, pool: [{ id: 'slime', weight: 1 }], difficulty: { hpBonus: 0, damageMult: 1, speedMult: 1 } }),
-    floorDef(5,  { length: 130, gapSizes: [2, 3, 3], enemyGroups: 5, groupSizeMin: 7, groupSizeMax: 9, pool: [{ id: 'slime', weight: 1 }], difficulty: { hpBonus: 0, damageMult: 1, speedMult: 1 } }),
-    floorDef(6,  { length: 138, gapSizes: [2, 3, 3], enemyGroups: 5, groupSizeMin: 7, groupSizeMax: 9, pool: [{ id: 'slime', weight: 1 }], difficulty: { hpBonus: 0, damageMult: 1, speedMult: 1 } }),
+    floorDef(1,  { length: 98,  gapSizes: [2, 2, 3], enemyGroups: 2, groupSizeMin: 2, groupSizeMax: 3, pool: [{ id: 'slime', weight: 1 }], difficulty: { hpBonus: 0, damageMult: 1, speedMult: 1 } }),
+    floorDef(2,  { length: 106, gapSizes: [2, 2, 3], enemyGroups: 2, groupSizeMin: 3, groupSizeMax: 4, pool: [{ id: 'slime', weight: 1 }], difficulty: { hpBonus: 0, damageMult: 1, speedMult: 1 } }),
+    floorDef(3,  { length: 114, gapSizes: [2, 3, 3], enemyGroups: 3, groupSizeMin: 3, groupSizeMax: 5, pool: [{ id: 'slime', weight: 1 }], difficulty: { hpBonus: 0, damageMult: 1, speedMult: 1 } }),
+    floorDef(4,  { length: 122, gapSizes: [2, 3, 3], enemyGroups: 3, groupSizeMin: 4, groupSizeMax: 6, pool: [{ id: 'slime', weight: 1 }], difficulty: { hpBonus: 0, damageMult: 1, speedMult: 1 } }),
+    floorDef(5,  { length: 130, gapSizes: [2, 3, 3], enemyGroups: 4, groupSizeMin: 4, groupSizeMax: 6, pool: [{ id: 'slime', weight: 1 }], difficulty: { hpBonus: 0, damageMult: 1, speedMult: 1 } }),
+    floorDef(6,  { length: 138, gapSizes: [2, 3, 3], enemyGroups: 4, groupSizeMin: 5, groupSizeMax: 7, pool: [{ id: 'slime', weight: 1 }], difficulty: { hpBonus: 0, damageMult: 1, speedMult: 1 } }),
     // ---- beyond the old 6-floor cap: ramp a bit ----
-    floorDef(7,  { length: 142, gapSizes: [2, 3, 3], enemyGroups: 6, groupSizeMin: 7, groupSizeMax: 9,  pool: [{ id: 'slime', weight: 1 }], difficulty: { hpBonus: 0, damageMult: 1, speedMult: 1.05 } }),
-    floorDef(8,  { length: 146, gapSizes: [2, 3, 3], enemyGroups: 6, groupSizeMin: 8, groupSizeMax: 10, pool: [{ id: 'slime', weight: 1 }], difficulty: { hpBonus: 0, damageMult: 1, speedMult: 1.05 } }),
-    floorDef(9,  { length: 150, gapSizes: [2, 3, 3], enemyGroups: 6, groupSizeMin: 8, groupSizeMax: 10, pool: [{ id: 'slime', weight: 1 }], difficulty: { hpBonus: 1, damageMult: 1, speedMult: 1.1 } }),
-    floorDef(10, { length: 154, gapSizes: [2, 3, 3], enemyGroups: 7, groupSizeMin: 8, groupSizeMax: 10, pool: [{ id: 'slime', weight: 1 }], difficulty: { hpBonus: 1, damageMult: 1, speedMult: 1.1 } }),
-    floorDef(11, { length: 158, gapSizes: [2, 3, 3], enemyGroups: 7, groupSizeMin: 9, groupSizeMax: 11, pool: [{ id: 'slime', weight: 1 }], difficulty: { hpBonus: 1, damageMult: 1, speedMult: 1.15 } }),
-    floorDef(12, { length: 162, gapSizes: [2, 3, 3], enemyGroups: 7, groupSizeMin: 9, groupSizeMax: 11, pool: [{ id: 'slime', weight: 1 }], difficulty: { hpBonus: 1, damageMult: 1, speedMult: 1.15 } }),
+    floorDef(7,  { length: 142, gapSizes: [2, 3, 3], enemyGroups: 5, groupSizeMin: 5, groupSizeMax: 7,  pool: [{ id: 'slime', weight: 1 }], difficulty: { hpBonus: 0, damageMult: 1, speedMult: 1.05 } }),
+    floorDef(8,  { length: 146, gapSizes: [2, 3, 3], enemyGroups: 5, groupSizeMin: 6, groupSizeMax: 8, pool: [{ id: 'slime', weight: 1 }], difficulty: { hpBonus: 0, damageMult: 1, speedMult: 1.05 } }),
+    floorDef(9,  { length: 150, gapSizes: [2, 3, 3], enemyGroups: 6, groupSizeMin: 6, groupSizeMax: 8, pool: [{ id: 'slime', weight: 1 }], difficulty: { hpBonus: 1, damageMult: 1, speedMult: 1.1 } }),
+    floorDef(10, { length: 154, gapSizes: [2, 3, 3], enemyGroups: 6, groupSizeMin: 7, groupSizeMax: 9, pool: [{ id: 'slime', weight: 1 }], difficulty: { hpBonus: 1, damageMult: 1, speedMult: 1.1 } }),
+    floorDef(11, { length: 158, gapSizes: [2, 3, 3], enemyGroups: 7, groupSizeMin: 7, groupSizeMax: 9, pool: [{ id: 'slime', weight: 1 }], difficulty: { hpBonus: 1, damageMult: 1, speedMult: 1.15 } }),
+    floorDef(12, { length: 162, gapSizes: [2, 3, 3], enemyGroups: 7, groupSizeMin: 8, groupSizeMax: 10, pool: [{ id: 'slime', weight: 1 }], difficulty: { hpBonus: 1, damageMult: 1, speedMult: 1.15 } }),
   ],
 };
 // [PROG] floors 13-150 generated procedurally
@@ -53,8 +53,8 @@ for (let f = 13; f <= 150; f++) {
     length: Math.round(162 + 60 * t),
     gapSizes: [2, 3, 3],
     enemyGroups: Math.min(9, 7 + Math.floor(t * 2 + 0.001)),
-    groupSizeMin: Math.min(11, 9 + Math.floor(t * 2 + 0.001)),
-    groupSizeMax: Math.min(13, 11 + Math.floor(t * 2 + 0.001)),
+    groupSizeMin: Math.min(11, 8 + Math.floor(t * 3 + 0.001)),
+    groupSizeMax: Math.min(13, 10 + Math.floor(t * 3 + 0.001)),
     pool: [{ id: 'slime', weight: 1 }],
     difficulty: { hpBonus: 1 + Math.floor(t * 5 + 0.0001), damageMult: 1, speedMult: 1.15 },
   }));
