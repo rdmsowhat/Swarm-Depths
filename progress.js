@@ -22,8 +22,26 @@ const COOLDOWN = { fire_staff: 0.45, electric_staff: 0.32, dagger: 0.24, shurike
 
 // ---------------------------------------------------------------- run state [PROG]
 let R = null;
+// [LVLSAVE] player level + XP persist across runs, death, Hub returns and reloads (localStorage)
+const LVL_KEY = 'swarm_depths_player_level';
+function loadLevelSave() {
+  try {
+    const v = JSON.parse(localStorage.getItem(LVL_KEY) || 'null');
+    if (v && typeof v === 'object') {
+      const level = Math.max(1, Math.min(9999, v.level | 0));
+      const xp = Math.max(0, Math.min(xpNeed(level) - 1, Math.floor(+v.xp || 0)));
+      return { level, xp };
+    }
+  } catch (e) {}
+  return { level: 1, xp: 0 };
+}
+function saveLevel() {
+  if (!R) return;
+  try { localStorage.setItem(LVL_KEY, JSON.stringify({ level: R.level, xp: R.xp })); } catch (e) { /* storage unavailable */ }
+}
 function newRun() {
-  R = { level: 1, xp: 0, xpNext: xpNeed(1), tiers: { blade: 0 }, shield: 0, shieldMax: 50,
+  const saved = loadLevelSave(); // [LVLSAVE] keep level-ups instead of resetting to LV 1
+  R = { level: saved.level, xp: saved.xp, xpNext: xpNeed(saved.level), tiers: { blade: 0 }, shield: 0, shieldMax: 50,
         toasts: [], chestLog: [], levelUps: 0, killsXp: 0 };
   const p = A.player();
   if (p) { p.weapons = ['blade']; p.weapon = 'blade'; applyMaxHp(p, true); R.shieldMax = p.maxHp; } // [BAL] saw only at start
@@ -95,11 +113,13 @@ function addXp(x) {
   R.xp += x; R.killsXp += x;
   let guard = 0;
   while (R.xp >= R.xpNext && guard++ < 500) { R.xp -= R.xpNext; levelUp(); }
+  saveLevel(); // [LVLSAVE]
 }
 function levelUp() {
   const p = A.player();
   R.level++; R.levelUps++;
   R.xpNext = xpNeed(R.level);
+  saveLevel(); // [LVLSAVE]
   const oldMax = p.maxHp;
   const nm = Math.round(baseMaxHp(p) * hpMult());
   p.maxHp = nm;
@@ -1095,6 +1115,7 @@ return {
   openChestDebug(i, forced) { const c = chests[i || 0]; if (c && !c.open) openChest(c, forced); return R.chestLog; },
   RARITY, WNAME,
   // [SCALE] scaling curves (used by game.js slimes, bosses.js damage, inventory.js stat text, tests)
+  savedLevel: loadLevelSave, // [LVLSAVE]
   xpNeed, hpMult, dmgMult, fmtNum, slimeHpFor, slimeAtkMult, slimeChildHp, bossHpFor, bossAtkMult,
   levelDmgMult() { return tieredMult(lvl(), DMG_GROWTH); },
 };

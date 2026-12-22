@@ -60,7 +60,7 @@ function normalizeItem(it, i) {
   const slot = it.slot || (consumable ? 'Consumable' : type === 'weapon' ? 'Weapon' : (GEAR[it.kind] ? GEAR[it.kind].label : 'Gear'));
   const name = it.name || (consumable ? (CONSUMABLES[it.kind] || {}).name || 'Consumable' : TIERS[tier] + ' ' + ((WEAPONS[it.kind] || (GEAR[it.kind] && GEAR[it.kind].names[tier])) || it.kind || 'Item'));
   const value = it.value != null ? it.value : (consumable ? CONSUMABLE_SELL : SELL_VALUE[tier]);
-  return { id: it.id != null ? it.id : (it.uid != null ? 'uid' + it.uid : 'i' + i), src: it, type, kind: it.kind, tier, name, slot, rarity: consumable ? '-' : TIERS[tier], consumable, value, count: it.count || 1 };
+  return { id: it.id != null ? it.id : (it.uid != null ? 'uid' + it.uid : 'i' + i), equipped: !!it.equipped, src: it, type, kind: it.kind, tier, name, slot, rarity: consumable ? '-' : TIERS[tier], consumable, value, count: it.count || 1 };
 }
 
 // ------------------------------------------------------------------ loot stash (sell)
@@ -90,6 +90,9 @@ function removeSold(n) {
 // snapshot loot carried at the end of a run into the shared stash (standalone play)
 function bankRunLoot() {
   const p = G.player; if (!p) return;
+  // [LOOT] Inventory already records every weapon / equip / consumable into the shared stash the moment it is picked up.
+  // The old end-of-run snapshot appended uid-less copies of the run's weapons, which showed up as phantom duplicates.
+  if (window.Inventory && typeof Inventory.listSellable === 'function') return;
   const list = readStash();
   const R = window.Progress && Progress.run;
   for (const k of (p.weapons || [])) {
@@ -940,6 +943,7 @@ function drawMerchant(m, top) {
   if (modalTab === 'sell') {
     const total = rows.reduce((a, r) => a + r.value * r.count, 0);
     txt(rows.length ? rows.length + ' item' + (rows.length === 1 ? '' : 's') + ' to sell' : '', x + 4, listTop + 22 - scroll, 15, '#3b2208', 'left', true);
+    txt('Saved between runs  -  your starter Saw is never sold', x + 150, listTop + 22 - scroll, 13, '#6b4a22', 'left');
     btn('Sell All  (+' + total + ' Gold)', x + w - 210, listTop - scroll, 210, 32, () => sellAll(), rows.length ? '#c8762a' : '#8a8478', !rows.length);
   } else {
     txt('Fresh stock every visit', x + 4, listTop + 22 - scroll, 15, '#3b2208', 'left', true);
@@ -959,6 +963,7 @@ function drawMerchant(m, top) {
     } else {
       txt(it.value * it.count + ' Gold', x + w - 270, y + 33, 16, '#a8741a', 'right', true);
       btn('Sell', x + w - 130, y + 9, 118, 34, () => sellOne(it), '#c8762a');
+      if (it.equipped) txt('Equipped', x + w - 150, y + 33, 13, '#2f7d4a', 'right', true); // [LOOT]
     }
     y += rh;
   });

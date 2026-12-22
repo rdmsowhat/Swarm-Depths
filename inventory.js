@@ -167,7 +167,7 @@ function grantHubPurchases() {
   if (n) S.log.push('hub purchases granted: ' + n);
   return n;
 }
-function onNewRun() { const wasOpen = S.open; S = fresh(); S.runId++; grantHubPurchases(); if (wasOpen) close(); render(); }
+function onNewRun() { const wasOpen = S.open; S = fresh(); S.runId++; restoreStashLoadout(); grantHubPurchases(); if (wasOpen) close(); render(); } // [LOOT] persisted run loot carries over
 function store(kind) { S.bag[kind] = (S.bag[kind] || 0) + 1; stashAdd('consumable', kind, 0); } // [INV] stash
 
 // chest health roll: if already full, keep it as a Health Potion
@@ -226,22 +226,65 @@ function onChestOpened(c, results, chestTier) {
 const STASH_KEY = 'swarm_depths_loot_stash';
 const SELL_GOLD = [8, 20, 45, 100];
 let stash = loadStash();
+saveStash(); // [LOOT] write back normalised stash (uids assigned, phantom Hub copies folded)
 function loadStash() {
-  try { const v = JSON.parse(localStorage.getItem(STASH_KEY) || 'null'); if (v && Array.isArray(v.items)) return { next: v.next || 1, items: v.items, weapons: v.weapons || {} }; } catch (e) {}
-  return { next: 1, items: [], weapons: {} };
+  let st = { next: 1, items: [], weapons: {} };
+  try {
+    const v = JSON.parse(localStorage.getItem(STASH_KEY) || 'null');
+    if (Array.isArray(v)) st = { next: 1, items: v, weapons: {} }; // legacy plain-array stash
+    else if (v && Array.isArray(v.items)) st = { next: v.next || 1, items: v.items, weapons: v.weapons || {} };
+  } catch (e) {}
+  // [LOOT] normalise: every entry gets a uid, legacy Hub end-of-run copies (entries with an 'id', no uid) are folded
+  // into the matching Inventory entry instead of showing up as phantom duplicates.
+  const out = [], legacy = [];
+  let maxN = 0;
+  for (const it of st.items) {
+    if (!it || typeof it !== 'object') continue;
+    const m = typeof it.uid === 'string' && /^s(\d+)$/.exec(it.uid);
+    if (m) { maxN = Math.max(maxN, +m[1]); out.push(it); } else legacy.push(it);
+  }
+  st.next = Math.max(st.next | 0, maxN + 1, 1);
+  for (const it of legacy) {
+    const type = it.type || (it.consumable ? 'consumable' : WEAPON_IDS.includes(it.kind) ? 'weapon' : 'gear');
+    const dup = type !== 'consumable' && out.some(x => x.type === type && x.kind === it.kind && (x.tier | 0) === (it.tier | 0) && !x.legacyKept);
+    if (dup) continue;
+    const n = { uid: 's' + (st.next++), type, kind: it.kind, tier: it.tier | 0 };
+    if (type !== 'consumable') n.legacyKept = true;
+    out.push(n);
+  }
+  for (const it of out) delete it.legacyKept;
+  st.items = out;
+  // [LOOT] rebuild the per-kind tracked-copy map from the saved runWeapon markers
+  const w = {};
+  for (const it of out) if (it.type === 'weapon' && it.runWeapon && WEAPON_IDS.includes(it.kind)) w[it.kind] = it.uid;
+  st.weapons = w;
+  return st;
 }
 function saveStash() { try { localStorage.setItem(STASH_KEY, JSON.stringify(stash)); } catch (e) {} }
 function stashAdd(type, kind, tier) { const it = { uid: 's' + (stash.next++), type, kind, tier: tier | 0 }; stash.items.push(it); saveStash(); return it.uid; }
+// [LOOT] which stash copy of each weapon kind belongs to the CURRENT run (rebuilt from it.runWeapon after a reload mid-run)
+let runWeapons = {};
+let runCarry = new Set(); // weapon kinds carried into this run from earlier runs (already stashed; do not re-add)
 function trackWeapons() {
   const p = player(); if (!p || !p.weapons || !playing()) return;
+  if (hubActive()) return; // [LOOT] the Hub reuses state 'play'; never treat Hub frames as a run
   for (const k of p.weapons) {
     if (k === 'blade') continue; // starting weapon
     const t = tierOf(k);
-    if (stash.weapons[k] == null) { stash.weapons[k] = stashAdd('weapon', k, t); }
-    else { const it = stash.items.find(x => x.uid === stash.weapons[k]); if (it && t > it.tier) { it.tier = t; saveStash(); } }
+    const uid = runWeapons[k];
+    const it = uid != null ? stash.items.find(x => x.uid === uid) : null;
+    if (it) { if (t > it.tier) { it.tier = t; saveStash(); } continue; }
+    if (uid != null) { delete runWeapons[k]; } // sold during the run
+    if (runCarry.has(k)) { // carried-over copy already in the stash: only sync upgrades
+      const c = stash.items.filter(x => x.type === 'weapon' && x.kind === k).sort((a, b) => b.tier - a.tier)[0];
+      if (c && t > c.tier) { c.tier = t; saveStash(); }
+      continue;
+    }
+    const n = { uid: 's' + (stash.next++), type: 'weapon', kind: k, tier: t | 0, runWeapon: true };
+    stash.items.push(n); runWeapons[k] = n.uid; saveStash();
   }
-  for (const k of Object.keys(stash.weapons)) if (!stash.items.some(x => x.uid === stash.weapons[k])) delete stash.weapons[k];
 }
+function hubActive() { try { return !!(window.SwarmHub && SwarmHub.isActive && SwarmHub.isActive()); } catch (e) { return false; } }
 function stashName(it) {
   if (it.type === 'weapon') return TIERS[it.tier].name + ' ' + WNAME[it.kind];
   if (it.type === 'gear') return TIERS[it.tier].name + ' ' + GEAR[it.kind].names[it.tier];
@@ -257,19 +300,30 @@ function isEquippedStash(it) {
 }
 function listSellable() {
   trackWeapons();
-  return stash.items.filter(it => !isEquippedStash(it)).map(it => ({ uid: it.uid, name: stashName(it), slot: stashSlot(it), tier: it.type === 'consumable' ? null : TIERS[it.tier].name, sellGold: it.type === 'consumable' ? 5 : SELL_GOLD[it.tier] }));
+  return stash.items.map(it => ({ uid: it.uid, name: stashName(it), slot: stashSlot(it), tier: it.type === 'consumable' ? null : TIERS[it.tier].name,
+    sellGold: it.type === 'consumable' ? 5 : SELL_GOLD[it.tier], equipped: isEquippedStash(it) }));
 }
 function sellItem(uid) {
   const idx = stash.items.findIndex(x => x.uid === uid); if (idx < 0) return null;
   const it = stash.items[idx];
-  if (isEquippedStash(it)) return null; // unequip first
   stash.items.splice(idx, 1);
   if (it.type === 'weapon') {
-    delete stash.weapons[it.kind];
+    if (runWeapons[it.kind] === it.uid) delete runWeapons[it.kind];
+    if (stash.weapons[it.kind] === it.uid) delete stash.weapons[it.kind];
     const p = player();
-    if (playing() && p && p.weapons) p.weapons = p.weapons.filter(k => k !== it.kind);
+    const left = stash.items.some(x => x.type === 'weapon' && x.kind === it.kind);
+    if (p && p.weapons && !left && it.kind !== 'blade') {
+      p.weapons = p.weapons.filter(k => k !== it.kind);
+      if (p.weapon === it.kind) p.weapon = p.weapons[0] || 'blade'; // [LOOT] starter Saw is never sold: never weaponless
+      if (!p.weapons.includes(p.weapon)) p.weapon = 'blade';
+      const L = S.eq.left; if (L && L.type === 'weapon' && L.kind === it.kind) S.eq.left = null;
+    }
+    if (!left) runCarry.delete(it.kind);
   } else if (it.type === 'gear') {
-    S.gear = S.gear.filter(g => g.sid !== it.uid);
+    const g = S.gear.find(x => x.sid === it.uid);
+    if (g) { for (const slot of Object.keys(S.eq)) if (S.eq[slot] === g.uid) S.eq[slot] = null; }
+    S.gear = S.gear.filter(x => x.sid !== it.uid);
+    syncStatsSafe();
   } else if (it.type === 'consumable') {
     if (S.bag[it.kind] > 0) S.bag[it.kind]--;
   }
@@ -277,7 +331,29 @@ function sellItem(uid) {
   if (S.open) render();
   return { gold: it.type === 'consumable' ? 5 : SELL_GOLD[it.tier], name: stashName(it) };
 }
-
+function syncStatsSafe() { try { syncStats(); } catch (e) { /* not in a run */ } }
+// [LOOT] carry persisted weapons + equips from earlier runs into this run's inventory (unequipped; starter Saw stays equipped)
+function restoreStashLoadout() {
+  runWeapons = {}; runCarry = new Set();
+  const p = player(), R = run();
+  for (const it of stash.items) {
+    if (it.type === 'weapon') {
+      delete it.runWeapon;
+      if (!WEAPON_IDS.includes(it.kind) || it.kind === 'blade') continue;
+      runCarry.add(it.kind);
+      if (p && p.weapons && !p.weapons.includes(it.kind)) p.weapons.push(it.kind);
+      if (R && R.tiers) R.tiers[it.kind] = Math.max(R.tiers[it.kind] || 0, it.tier | 0);
+    } else if (it.type === 'gear' && GEAR[it.kind]) {
+      if (!S.gear.some(g => g.sid === it.uid)) S.gear.push({ uid: S.nextUid++, kind: it.kind, tier: Math.max(0, Math.min(3, it.tier | 0)), sid: it.uid });
+    }
+  }
+  // consumables in the stash come back into the Bag too
+  const bag = { health: 0, shield: 0, elixir: 0 };
+  for (const it of stash.items) if (it.type === 'consumable' && it.kind in bag) bag[it.kind]++;
+  for (const k of Object.keys(bag)) S.bag[k] = Math.max(S.bag[k] || 0, bag[k]);
+  stash.weapons = {};
+  saveStash();
+}
 // ---------------------------------------------------------------- equip / use [INV]
 function equipWeapon(kind, hand) {
   const p = player(); if (!p || !owned().includes(kind)) return false;
