@@ -167,7 +167,7 @@ function grantHubPurchases() {
   if (n) S.log.push('hub purchases granted: ' + n);
   return n;
 }
-function onNewRun() { const wasOpen = S.open; S = fresh(); S.runId++; restoreStashLoadout(); grantHubPurchases(); if (wasOpen) close(); render(); } // [LOOT] persisted run loot carries over
+function onNewRun() { const wasOpen = S.open; S = fresh(); S.runId++; restoreStashLoadout(); grantHubPurchases(); applySavedLoadout(); if (wasOpen) close(); render(); } // [LOOT] persisted run loot carries over
 function store(kind) { S.bag[kind] = (S.bag[kind] || 0) + 1; stashAdd('consumable', kind, 0); } // [INV] stash
 
 // chest health roll: if already full, keep it as a Health Potion
@@ -268,6 +268,7 @@ let runCarry = new Set(); // weapon kinds carried into this run from earlier run
 function trackWeapons() {
   const p = player(); if (!p || !p.weapons || !playing()) return;
   if (hubActive()) return; // [LOOT] the Hub reuses state 'play'; never treat Hub frames as a run
+  saveLoadout(); // [LOADOUT]
   for (const k of p.weapons) {
     if (k === 'blade') continue; // starting weapon
     const t = tierOf(k);
@@ -314,7 +315,7 @@ function sellItem(uid) {
     const left = stash.items.some(x => x.type === 'weapon' && x.kind === it.kind);
     if (p && p.weapons && !left && it.kind !== 'blade') {
       p.weapons = p.weapons.filter(k => k !== it.kind);
-      if (p.weapon === it.kind) p.weapon = p.weapons[0] || 'blade'; // [LOOT] starter Saw is never sold: never weaponless
+      if (p.weapon === it.kind) p.weapon = 'blade'; // [LOOT] starter Saw is never sold: never weaponless; [LOADOUT] sold active weapon -> Saw
       if (!p.weapons.includes(p.weapon)) p.weapon = 'blade';
       const L = S.eq.left; if (L && L.type === 'weapon' && L.kind === it.kind) S.eq.left = null;
     }
@@ -328,6 +329,7 @@ function sellItem(uid) {
     if (S.bag[it.kind] > 0) S.bag[it.kind]--;
   }
   saveStash();
+  if (loadoutLive && inLiveRun()) saveLoadout(); else pruneLoadout(); // [LOADOUT] sold gear / weapon leaves the saved loadout too
   if (S.open) render();
   return { gold: it.type === 'consumable' ? 5 : SELL_GOLD[it.tier], name: stashName(it) };
 }
@@ -354,6 +356,94 @@ function restoreStashLoadout() {
   stash.weapons = {};
   saveStash();
 }
+
+// ---------------------------------------------------------------- [LOADOUT] active weapon + equipped gear persist across runs, death, Hub and reloads
+// Saved to localStorage 'swarm_depths_loadout' as { weapon, gear: { slot: stash uid }, left: {type:'weapon',kind} | {type:'gear',sid} }.
+// Gear is referenced by its persistent stash uid so it survives the per-run inventory uid reset.
+const LOADOUT_KEY = 'swarm_depths_loadout';
+const GEAR_SLOTS = ['helmet', 'overalls', 'belt', 'shoes', 'ring', 'earrings', 'necklace'];
+let loadout = loadLoadout();
+let loadoutLive = false; // true once a run has restored the loadout this session (S.eq then mirrors the saved loadout)
+function loadLoadout() {
+  const L = { weapon: 'blade', gear: {}, left: null };
+  try {
+    const v = JSON.parse(localStorage.getItem(LOADOUT_KEY) || 'null');
+    if (v && typeof v === 'object') {
+      if (WEAPON_IDS.includes(v.weapon)) L.weapon = v.weapon;
+      if (v.gear && typeof v.gear === 'object') for (const s of GEAR_SLOTS) if (typeof v.gear[s] === 'string') L.gear[s] = v.gear[s];
+      if (v.left && typeof v.left === 'object') L.left = v.left;
+    }
+  } catch (e) {}
+  return L;
+}
+function writeLoadout() { try { localStorage.setItem(LOADOUT_KEY, JSON.stringify(loadout)); } catch (e) {} }
+function inLiveRun() { return playing() && !hubActive(); }
+// snapshot the live equipment (only meaningful while a run is live)
+function saveLoadout() {
+  if (!loadoutLive || !inLiveRun()) return;
+  const p = player(); if (!p) return;
+  const L = { weapon: WEAPON_IDS.includes(p.weapon) ? p.weapon : 'blade', gear: {}, left: null };
+  for (const s of GEAR_SLOTS) { const g = gearByUid(S.eq[s]); if (g && g.sid) L.gear[s] = g.sid; }
+  const lf = S.eq.left;
+  if (lf && lf.type === 'weapon') L.left = { type: 'weapon', kind: lf.kind };
+  else if (lf) { const g = gearByUid(lf); if (g && g.sid) L.left = { type: 'gear', sid: g.sid }; }
+  if (JSON.stringify(L) !== JSON.stringify(loadout)) { loadout = L; writeLoadout(); }
+}
+const stashHas = (sid) => stash.items.some(x => x.uid === sid && x.type === 'gear');
+const ownsWeaponKind = (k) => k === 'blade' || stash.items.some(x => x.type === 'weapon' && x.kind === k);
+// drop saved references to items that are no longer owned
+function pruneLoadout() {
+  let ch = false;
+  for (const s of GEAR_SLOTS) if (loadout.gear[s] && !stashHas(loadout.gear[s])) { delete loadout.gear[s]; ch = true; }
+  if (loadout.left) {
+    const lf = loadout.left;
+    if (lf.type === 'gear' ? !stashHas(lf.sid) : !(WEAPON_IDS.includes(lf.kind) && ownsWeaponKind(lf.kind))) { loadout.left = null; ch = true; }
+  }
+  if (!ownsWeaponKind(loadout.weapon)) { loadout.weapon = 'blade'; ch = true; }
+  if (ch) writeLoadout();
+}
+// called from onNewRun after the stash loot has been carried into this run
+function applySavedLoadout() {
+  pruneLoadout();
+  const p = player(), R = run();
+  for (const s of GEAR_SLOTS) {
+    const sid = loadout.gear[s]; if (!sid) continue;
+    const g = S.gear.find(x => x.sid === sid); if (!g) continue;
+    if (gearSlotOf(g) !== s) continue;
+    S.eq[s] = g.uid;
+  }
+  const lf = loadout.left;
+  if (lf) {
+    if (lf.type === 'gear') { const g = S.gear.find(x => x.sid === lf.sid); if (g && g.kind === 'shield') S.eq.left = g.uid; }
+    else if (lf.type === 'weapon' && p && p.weapons && p.weapons.includes(lf.kind)) S.eq.left = { type: 'weapon', kind: lf.kind };
+  }
+  if (p) {
+    let w = loadout.weapon;
+    if (!WEAPON_IDS.includes(w) || !(p.weapons || []).includes(w)) w = 'blade';
+    if (S.eq.left && S.eq.left.type === 'weapon' && S.eq.left.kind === w && w !== 'blade') { /* keep as saved */ }
+    p.weapon = w;
+  }
+  loadoutLive = true;
+  saveLoadout();
+}
+// what the character is wearing right now (live run) or what is saved (Hub / title / after reload)
+function currentLoadoutView() {
+  if (loadoutLive && inLiveRun()) {
+    const p = player(); const gear = {};
+    for (const s of GEAR_SLOTS) { const g = gearByUid(S.eq[s]); if (g) gear[s] = { kind: g.kind, tier: g.tier }; }
+    let left = null; const lf = S.eq.left;
+    if (lf && lf.type === 'weapon') left = { type: 'weapon', kind: lf.kind, tier: tierOf(lf.kind) };
+    else if (lf) { const g = gearByUid(lf); if (g) left = { type: 'gear', kind: g.kind, tier: g.tier }; }
+    return { weapon: p ? p.weapon : 'blade', gear, left };
+  }
+  pruneLoadout();
+  const gear = {};
+  for (const s of GEAR_SLOTS) { const it = loadout.gear[s] && stash.items.find(x => x.uid === loadout.gear[s]); if (it) gear[s] = { kind: it.kind, tier: it.tier | 0 }; }
+  let left = null; const lf = loadout.left;
+  if (lf && lf.type === 'gear') { const it = stash.items.find(x => x.uid === lf.sid); if (it) left = { type: 'gear', kind: it.kind, tier: it.tier | 0 }; }
+  else if (lf && lf.type === 'weapon') { const w = stash.items.filter(x => x.type === 'weapon' && x.kind === lf.kind).sort((a, b) => b.tier - a.tier)[0]; left = { type: 'weapon', kind: lf.kind, tier: w ? w.tier | 0 : 0 }; }
+  return { weapon: loadout.weapon, gear, left };
+}
 // ---------------------------------------------------------------- equip / use [INV]
 function equipWeapon(kind, hand) {
   const p = player(); if (!p || !owned().includes(kind)) return false;
@@ -370,14 +460,14 @@ function equipWeapon(kind, hand) {
     if (L && L.type === 'weapon' && L.kind === kind) S.eq.left = (p.weapon !== kind) ? { type: 'weapon', kind: p.weapon } : null;
     p.weapon = kind;
   }
-  sfx('equip'); render(); return true;
+  sfx('equip'); saveLoadout(); render(); return true;
 }
 function equipGear(uid) {
   const g = gearByUid(uid); if (!g) return false;
   const slot = gearSlotOf(g);
   if (slot === 'left' && S.eq.left && S.eq.left.type === 'weapon') S.eq.left = null;
   S.eq[slot] = uid;
-  syncStats(); sfx('equip'); render(); return true;
+  syncStats(); sfx('equip'); saveLoadout(); render(); return true;
 }
 // debug equip(id): weapon id -> right hand; 'kind:tier' or uid -> gear
 function equip(id) {
@@ -389,14 +479,14 @@ function equip(id) {
 function unequip(slot) {
   if (slot === 'right') return false;
   if (slot === 'left') S.eq.left = null; else S.eq[slot] = null;
-  syncStats(); render(); return true;
+  syncStats(); saveLoadout(); render(); return true;
 }
 function swapHands() {
   const p = player(); if (!p) return false;
   const L = S.eq.left;
   if (L && L.type === 'weapon' && owned().includes(L.kind) && L.kind !== p.weapon) {
     const cur = p.weapon; p.weapon = L.kind; S.eq.left = { type: 'weapon', kind: cur };
-    sfx('equip'); if (S.open) render(); return true;
+    sfx('equip'); saveLoadout(); if (S.open) render(); return true;
   }
   return p.switchWeapon ? p.switchWeapon() : false;
 }
@@ -591,6 +681,7 @@ function dollPose(t) {
   const ph = (t * DOLL_HZ) % 1;                 // 0..1 within one bounce
   const hop = Math.abs(Math.sin(Math.PI * ph));  // 0 on the ground, 1 at the top
   const land = Math.pow(1 - hop, 6);             // squash only near the ground contact
+
   return { hop, sy: 1 - 0.10 * land + 0.05 * hop, sx: 1 + 0.08 * land - 0.035 * hop, land };
 }
 
@@ -732,6 +823,48 @@ function drawCrownHelmet(x, X, Y, k, tier) {
   x.fillStyle = rc; x.beginPath(); x.moveTo(X(40), Y(49)); x.lineTo(X(86), Y(49)); x.lineTo(X(85), Y(55)); x.quadraticCurveTo(X(63), Y(58), X(41), Y(55)); x.closePath(); x.fill(); x.stroke();
   x.fillStyle = 'rgba(255,255,255,.45)'; x.beginPath(); x.ellipse(X(54), Y(37), 4 * k, 6 * k, -0.4, 0, Math.PI * 2); x.fill();
   x.restore();
+}
+// [LOOK] World rendering of the saved Look (Inventory > Look tab): skin tone, face/eyes, hair style + colour.
+// Before this, LOOK was only drawn on the Inventory paper doll, so the hub / dungeon player ignored it.
+const lookWorldCache = {};
+function lookIsDefault() { return LOOK.skin === 'mint' && LOOK.face === 'happy' && LOOK.hair === 'bald'; }
+function lookSkinImage(key, im) {
+  const sk = SKINS.find(o => o.id === LOOK.skin) || SKINS[0];
+  if (!sk.base || !im) return im;
+  const ck = LOOK.skin + '|' + key;
+  if (lookWorldCache[ck]) return lookWorldCache[ck];
+  const w = im.naturalWidth || im.width, h = im.naturalHeight || im.height;
+  if (!w || !h) return im;
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const g = c.getContext('2d'); g.drawImage(im, 0, 0);
+  try {
+    const px = g.getImageData(0, 0, w, h), d = px.data;
+    for (let i = 0; i < d.length; i += 4) {
+      const rr = d[i], gg = d[i + 1], bb = d[i + 2];
+      if (d[i + 3] < 20) continue;
+      if (gg > rr + 30 && gg > 120 && bb > rr + 20 && gg >= bb) {
+        const lum = (0.3 * rr + 0.59 * gg + 0.11 * bb) / 196;
+        d[i] = Math.min(255, sk.base[0] * lum); d[i + 1] = Math.min(255, sk.base[1] * lum); d[i + 2] = Math.min(255, sk.base[2] * lum);
+      }
+    }
+    g.putImageData(px, 0, 0);
+  } catch (e) { return im; }
+  lookWorldCache[ck] = c;
+  return c;
+}
+// dx,dy = top-left of the drawn sprite box, size = box size (the 128px art maps onto it). part: 'back' (behind body) | 'front' (face + hair on top)
+function drawLookWorld(c, part, dx, dy, size, flip, alpha) {
+  if (lookIsDefault() && part === 'back' && LOOK.hair === 'bald') return;
+  if (LOOK.face === 'happy' && LOOK.hair === 'bald' && LOOK.skin === 'mint') return;
+  const k = size / 128;
+  const X = (sx) => sx, Y = (sy) => sy;
+  const hc = HAIR_COLORS.find(o => o.id === LOOK.hairColor) || HAIR_COLORS[1];
+  c.save();
+  if (alpha != null) c.globalAlpha *= alpha;
+  c.translate(dx, dy); if (flip) { c.translate(size, 0); c.scale(-1, 1); } c.scale(k, k);
+  if (part === 'back') drawHair(c, X, Y, 1, hc, false);
+  else { drawFace(c, X, Y, 1); drawHair(c, X, Y, 1, hc, true); }
+  c.restore();
 }
 function drawCharacter(t) {
   const c = document.getElementById('inv-char-canvas'); if (!c) return;
@@ -1010,6 +1143,157 @@ if (document.readyState === 'loading') document.addEventListener('DOMContentLoad
 // refresh panel periodically while open (stats / elixir timer)
 setInterval(() => { if (S.open) { if (!playing()) close(); else render(); } else updateButton(); }, 250);
 
+// ---------------------------------------------------------------- [GEARVIS] equipped gear drawn on the player sprite (dungeon + Village Hub)
+// Coordinates are in the 128x128 sprite box of the Kenney character (glass dome top ~31, face/eyes ~80, collar ~94,
+// torso ~100-112, feet ~112-127). Tier colours accent every piece so rarity is readable at game zoom.
+const TIER_FILL = ['#cfd8e6', '#3f8cff', '#b061ff', '#ffb52e'];
+const TIER_DARK = ['#7d8799', '#1f4fa8', '#6a2bb0', '#b86e00'];
+const TIER_LITE = ['#ffffff', '#a9ccff', '#e2c4ff', '#ffe7a3'];
+const OUTLINE = '#2a2238';
+function gvStyle(c, tier, fill) {
+  const t = Math.max(0, Math.min(3, tier | 0));
+  c.fillStyle = fill || TIER_FILL[t]; c.strokeStyle = OUTLINE; c.lineWidth = 2.6; c.lineJoin = 'round'; c.lineCap = 'round';
+}
+function gvRR(c, x, y, w, h, r) { c.beginPath(); if (c.roundRect) c.roundRect(x, y, w, h, r); else c.rect(x, y, w, h); }
+function gvCape(c, tier) { // overalls' back layer: short tier-coloured cape behind the body
+  const t = tier | 0;
+  gvStyle(c, t, TIER_DARK[t]);
+  c.beginPath(); c.moveTo(46, 93); c.quadraticCurveTo(30, 104, 28, 122); c.quadraticCurveTo(40, 118, 46, 122);
+  c.quadraticCurveTo(56, 116, 62, 122); c.lineTo(62, 96); c.closePath(); c.fill(); c.stroke();
+}
+function gvOveralls(c, tier) {
+  const t = tier | 0;
+  gvStyle(c, t);
+  gvRR(c, 41, 99, 46, 15, 4); c.fill(); c.stroke();
+  // shoulder straps
+  c.lineWidth = 4.5; c.strokeStyle = TIER_FILL[t];
+  c.beginPath(); c.moveTo(47, 100); c.lineTo(50, 93); c.moveTo(81, 100); c.lineTo(78, 93); c.stroke();
+  c.strokeStyle = OUTLINE; c.lineWidth = 1.4;
+  // chest pocket + buttons in tier accent
+  c.fillStyle = TIER_DARK[t]; gvRR(c, 58, 103, 12, 8, 2); c.fill();
+  c.fillStyle = TIER_LITE[t]; c.beginPath(); c.arc(48, 103, 2.2, 0, Math.PI * 2); c.arc(80, 103, 2.2, 0, Math.PI * 2); c.fill();
+  c.fillStyle = 'rgba(255,255,255,.35)'; c.fillRect(44, 106, 3, 6);
+}
+function gvBelt(c, tier) {
+  const t = tier | 0;
+  gvStyle(c, t, '#7a4a22');
+  gvRR(c, 38, 108, 52, 6.5, 2); c.fill(); c.stroke();
+  gvStyle(c, t); gvRR(c, 58.5, 106.5, 11, 9.5, 2); c.fill(); c.stroke();
+  c.fillStyle = TIER_DARK[t]; c.fillRect(62, 109.5, 4, 3.5);
+  if (t >= 2) { c.fillStyle = TIER_LITE[t]; for (const x of [44, 51, 77, 84]) { c.beginPath(); c.arc(x, 111.2, 1.6, 0, Math.PI * 2); c.fill(); } }
+}
+function gvShoes(c, tier) {
+  const t = tier | 0;
+  for (const [x, w] of [[33, 24], [69, 25]]) {
+    gvStyle(c, t);
+    c.beginPath(); c.moveTo(x, 113); c.lineTo(x + w, 113); c.lineTo(x + w + 1, 122);
+    c.quadraticCurveTo(x + w + 1, 126.5, x + w - 4, 126.5); c.lineTo(x + 2, 126.5); c.quadraticCurveTo(x - 1, 126.5, x - 1, 122); c.closePath();
+    c.fill(); c.stroke();
+    c.fillStyle = '#3a2a22'; gvRR(c, x - 1.5, 123.5, w + 3, 3.5, 1.5); c.fill();
+    c.fillStyle = TIER_LITE[t]; c.fillRect(x + 3, 115, w - 7, 2.2); // cuff trim
+  }
+}
+function gvHelmet(c, tier) {
+  const t = tier | 0;
+  gvStyle(c, t);
+  // dome cap sitting on top of the glass helmet
+  c.beginPath(); c.moveTo(33, 52); c.bezierCurveTo(33, 22, 95, 22, 95, 52); c.closePath(); c.fill(); c.stroke();
+  // brim
+  gvRR(c, 27, 48, 74, 8, 4); c.fill(); c.stroke();
+  c.fillStyle = TIER_DARK[t]; gvRR(c, 29, 52.5, 70, 3, 1.5); c.fill();
+  // crest ridge + shine
+  c.fillStyle = TIER_LITE[t]; c.beginPath(); c.ellipse(50, 36, 4.5, 7, -0.45, 0, Math.PI * 2); c.fill();
+  if (t === 3) { // crown points for Legendary
+    gvStyle(c, t);
+    c.beginPath(); c.moveTo(40, 30); c.lineTo(43, 17); c.lineTo(52, 26); c.lineTo(64, 12); c.lineTo(76, 26); c.lineTo(85, 17); c.lineTo(88, 30); c.closePath(); c.fill(); c.stroke();
+    c.fillStyle = '#ff4d6d'; c.beginPath(); c.arc(64, 23, 2.6, 0, Math.PI * 2); c.fill();
+  } else if (t >= 1) { // small plume
+    c.fillStyle = t === 1 ? '#ff5a6e' : '#ffe066'; c.strokeStyle = OUTLINE; c.lineWidth = 2;
+    c.beginPath(); c.moveTo(64, 25); c.quadraticCurveTo(78, 8, 90, 16); c.quadraticCurveTo(78, 18, 70, 27); c.closePath(); c.fill(); c.stroke();
+  } else {
+    c.fillStyle = TIER_DARK[0]; c.beginPath(); c.arc(64, 26, 3, 0, Math.PI * 2); c.fill();
+  }
+}
+function gvEarrings(c, tier) {
+  const t = tier | 0;
+  for (const x of [27, 101]) {
+    c.strokeStyle = OUTLINE; c.lineWidth = 4; c.beginPath(); c.arc(x, 85, 4.2, 0, Math.PI * 2); c.stroke();
+    c.strokeStyle = TIER_FILL[t]; c.lineWidth = 2.2; c.beginPath(); c.arc(x, 85, 4.2, 0, Math.PI * 2); c.stroke();
+    c.fillStyle = TIER_LITE[t]; c.beginPath(); c.arc(x - 1, 83.5, 1.3, 0, Math.PI * 2); c.fill();
+  }
+}
+function gvNecklace(c, tier) {
+  const t = tier | 0;
+  c.strokeStyle = OUTLINE; c.lineWidth = 4.2; c.beginPath(); c.moveTo(45, 95); c.quadraticCurveTo(64, 108, 83, 95); c.stroke();
+  c.strokeStyle = t === 0 ? '#d9b36a' : TIER_LITE[t]; c.lineWidth = 2.2; c.beginPath(); c.moveTo(45, 95); c.quadraticCurveTo(64, 108, 83, 95); c.stroke();
+  gvStyle(c, t);
+  c.beginPath(); c.moveTo(64, 100); c.lineTo(70, 107); c.lineTo(64, 114); c.lineTo(58, 107); c.closePath(); c.fill(); c.stroke();
+  c.fillStyle = TIER_LITE[t]; c.beginPath(); c.arc(62.5, 105.5, 1.5, 0, Math.PI * 2); c.fill();
+}
+function gvShield(c, tier) {
+  const t = tier | 0;
+  c.save(); c.translate(24, 103);
+  gvStyle(c, t, t === 0 ? '#b9824a' : TIER_FILL[t]);
+  c.beginPath(); c.moveTo(-13, -15); c.lineTo(13, -15); c.lineTo(13, 2); c.quadraticCurveTo(12, 14, 0, 19); c.quadraticCurveTo(-12, 14, -13, 2); c.closePath(); c.fill(); c.stroke();
+  c.strokeStyle = TIER_DARK[t]; c.lineWidth = 2; c.beginPath(); c.moveTo(0, -12); c.lineTo(0, 14); c.moveTo(-10, -3); c.lineTo(10, -3); c.stroke();
+  c.fillStyle = TIER_LITE[t]; c.beginPath(); c.arc(0, -3, 3.2, 0, Math.PI * 2); c.fill(); c.strokeStyle = OUTLINE; c.lineWidth = 1.4; c.stroke();
+  c.restore();
+}
+function gvRing(c, tier) {
+  const t = tier | 0;
+  c.save(); c.translate(101, 103);
+  c.strokeStyle = OUTLINE; c.lineWidth = 6; c.beginPath(); c.arc(0, 1, 5, 0, Math.PI * 2); c.stroke();
+  c.strokeStyle = t === 0 ? '#d08a45' : '#f2c14e'; c.lineWidth = 3.4; c.beginPath(); c.arc(0, 1, 5, 0, Math.PI * 2); c.stroke();
+  gvStyle(c, t); c.beginPath(); c.moveTo(0, -10); c.lineTo(4.5, -5.5); c.lineTo(0, -1.5); c.lineTo(-4.5, -5.5); c.closePath(); c.fill(); c.stroke();
+  c.restore();
+}
+function gvLeftWeapon(c, kind) {
+  c.save(); c.translate(22, 98); c.scale(-1, 1); c.rotate(0.15);
+  const P = PR();
+  if (P && P.isCustom && P.isCustom(kind)) P.drawHeld(c, kind, 26);
+  else { const img = IMG(kind === 'blade' ? 'saw' : kind === 'bomb' ? 'bomb' : null); if (img) c.drawImage(img, -13, -13, 26, 26); }
+  c.restore();
+}
+function gvHeldWeapon(c, kind) {
+  // same anchor as the in-run held weapon: hand at sprite ~(98, 86) when facing right
+  c.save(); c.translate(98, 86); c.rotate(kind === 'blade' ? -0.35 : 0.15);
+  const P = PR();
+  if (P && P.isCustom && P.isCustom(kind)) P.drawHeld(c, kind, 42);
+  else { const img = IMG(kind === 'blade' ? 'saw' : kind === 'bomb' ? 'bomb' : null); if (img) c.drawImage(img, -21, -21, 42, 42); else if (kind === 'blade' || kind === 'bomb') { c.fillStyle = kind === 'blade' ? '#d8dde8' : '#333'; c.beginPath(); c.arc(0, 0, 14, 0, Math.PI * 2); c.fill(); } }
+  c.restore();
+}
+// drawGearOnSprite(ctx, dx, dy, size, flip, opts)
+//   dx,dy,size: the sprite box exactly as the character sprite was drawn; flip: facing left.
+//   opts.weapon: also draw this weapon in hand (Hub); opts.gear = false: skip gear.
+function drawGearOnSprite(c, dx, dy, size, flip, opts) {
+  opts = opts || {};
+  let v; try { v = currentLoadoutView(); } catch (e) { return; }
+  const g = opts.gear === false ? {} : v.gear;
+  c.save();
+  c.translate(dx, dy);
+  if (flip) { c.translate(size, 0); c.scale(-1, 1); }
+  c.scale(size / 128, size / 128);
+  if (g.overalls) gvCape(c, g.overalls.tier);
+  if (v.left && v.left.type === 'gear' && opts.gear !== false) gvShield(c, v.left.tier);
+  if (g.overalls) gvOveralls(c, g.overalls.tier);
+  if (g.belt) gvBelt(c, g.belt.tier);
+  if (g.shoes) gvShoes(c, g.shoes.tier);
+  if (g.necklace) gvNecklace(c, g.necklace.tier);
+  if (g.earrings) gvEarrings(c, g.earrings.tier);
+  if (g.helmet && !LOOK.hideHelmet) gvHelmet(c, g.helmet.tier);
+  if (v.left && v.left.type === 'weapon') gvLeftWeapon(c, v.left.kind);
+  if (opts.weapon && v.weapon) gvHeldWeapon(c, v.weapon);
+  if (g.ring) gvRing(c, g.ring.tier);
+  c.restore();
+}
+// dungeon hook: player box -> sprite box (same placement as game.js drawPlayer)
+function drawOnPlayer(c, p, camX, camY, PS) {
+  if (!p) return;
+  PS = PS || 1;
+  const size = 64 * PS;
+  drawGearOnSprite(c, p.x - camX + p.w / 2 - size / 2, p.y - camY + p.h - size + 4 * PS, size, p.facing < 0, {});
+}
+
 return {
   open, close, toggle, isOpen: () => S.open,
   equip, use,
@@ -1027,10 +1311,14 @@ return {
   listSellable, sellItem, stash: () => JSON.parse(JSON.stringify(stash)),
   // test helpers
   look: () => Object.assign({}, LOOK), setLook, // [INV] customize
+  lookSkinImage, drawLookWorld, lookIsDefault, // [LOOK] world rendering of the saved Look
   dollAnim: () => ({ running: !!dollRAF, frames: dollFrames, hop: Math.round(dollLastHop * 1000) / 1000, hz: DOLL_HZ }), // [INV] test hook
   giveGear(kind, tier) { const g = addGear(kind, tier || 0); if (S.open) render(); return g.uid; },
   giveItem(kind, n) { if (CONSUMABLES[kind]) S.bag[kind] += (n || 1); if (S.open) render(); },
   equipLeft: (kind) => equipWeapon(kind, 'left'),
+  drawGearOnSprite, drawOnPlayer, loadout: () => JSON.parse(JSON.stringify(currentLoadoutView())), savedLoadout: () => JSON.parse(JSON.stringify(loadout)), // [GEARVIS][LOADOUT]
   setTab(t) { S.tab = t; S.sel = 0; render(); },
 };
+
+
 })();

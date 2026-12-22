@@ -1568,6 +1568,7 @@ function drawPlayer() {
     ctx.beginPath(); ctx.arc(x + p.w / 2, y + p.h / 2, 78, 0, Math.PI * 2); ctx.stroke();
     ctx.fillStyle = 'rgba(255,160,40,0.12)'; ctx.fill();
   }
+  const LK = window.Inventory && Inventory.drawLookWorld ? Inventory : null; // [LOOK] saved character Look (skin / face / hair)
   if (p.dashing) {
     for (let i = 1; i <= 3; i++) {
       ctx.globalAlpha = 0.25 / i * 2;
@@ -1581,9 +1582,19 @@ function drawPlayer() {
   if (p.invuln > 0 && Math.floor(p.invuln * 12) % 2 === 0) key = 'p_hit';
   const size = 64 * PLAYER_SCALE; // [P] sprite +12%
   if (p.invuln > 0) ctx.globalAlpha = 0.7;
-  if (!drawImg(key, x + p.w / 2 - size / 2, y + p.h - size + 4 * PLAYER_SCALE, size, size, p.facing < 0)) { // [P]
+  const psx = x + p.w / 2 - size / 2, psy = y + p.h - size + 4 * PLAYER_SCALE; // [LOOK]
+  if (LK) LK.drawLookWorld(ctx, 'back', psx, psy, size, p.facing < 0); // [LOOK] back hair behind the body
+  const lookIm = LK && IMG[key] ? LK.lookSkinImage(key, IMG[key]) : null; // [LOOK] skin tone
+  let drewBody;
+  if (lookIm && lookIm !== IMG[key]) {
+    if (p.facing < 0) { ctx.save(); ctx.translate(psx + size, psy); ctx.scale(-1, 1); ctx.drawImage(lookIm, 0, 0, size, size); ctx.restore(); }
+    else ctx.drawImage(lookIm, psx, psy, size, size);
+    drewBody = true;
+  } else drewBody = drawImg(key, psx, psy, size, size, p.facing < 0); // [P]
+  if (!drewBody) {
     ctx.fillStyle = '#7ad36a'; ctx.fillRect(x, y, p.w, p.h);
   }
+  if (LK && drewBody) LK.drawLookWorld(ctx, 'front', psx, psy, size, p.facing < 0); // [LOOK] custom face + front hair
   ctx.globalAlpha = 1;
   if (p.speedBuff > 0) { ctx.strokeStyle = 'rgba(80,180,255,0.7)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.ellipse(x + p.w / 2, y + p.h + 2 * PLAYER_SCALE, 22 * PLAYER_SCALE, 5 * PLAYER_SCALE, 0, 0, Math.PI * 2); ctx.stroke(); } // [P]
   drawPowerupCues(p, x, y, size);
@@ -1867,6 +1878,7 @@ function render() {
   if (window.Progress) Progress.drawBossWorld(ctx, camX, camY); // [PROG] boss palette, crown, telegraph, projectiles
   drawPlayer();
   if (window.SwarmHub) SwarmHub.drawDungeonCosmetics(ctx); // [HUB] equipped outfit tint / trail in the dungeon
+  if (window.Inventory && Inventory.drawOnPlayer && state === 'play') Inventory.drawOnPlayer(ctx, player, camX, camY, PLAYER_SCALE); // [GEARVIS] equipped gear on the player sprite
   drawWeapons();
   if (window.AimHold && state === 'play') AimHold.drawWorld(ctx); // [AIM] aim line / bomb arc preview
   for (const p of particles) { ctx.globalAlpha = Math.max(0, p.life * 1.5); ctx.fillStyle = p.color; ctx.fillRect(p.x - camX - 3, p.y - camY - 3, 6, 6); }

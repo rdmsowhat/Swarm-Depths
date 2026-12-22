@@ -418,6 +418,18 @@ function goldIcon(x, y, s) { if (!G.drawImg('coin', x, y, s, s)) { ctx.fillStyle
 
 // tinted character sprite cache
 const tintCache = {};
+// [LOOK] tint a skin-recoloured sprite (same blend as tinted())
+function tintLooked(key, base, tint) {
+  if (!tint) return base;
+  const ck = 'look|' + key + '|' + tint + '|' + (window.Inventory && Inventory.look ? Inventory.look().skin : '');
+  if (tintCache[ck]) return tintCache[ck];
+  const c = document.createElement('canvas'); c.width = base.naturalWidth || base.width; c.height = base.naturalHeight || base.height;
+  const x = c.getContext('2d');
+  x.drawImage(base, 0, 0);
+  x.globalCompositeOperation = 'source-atop';
+  x.globalAlpha = 0.55; x.fillStyle = tint; x.fillRect(0, 0, c.width, c.height);
+  tintCache[ck] = c; return c;
+}
 function tinted(key, tint) {
   if (!tint) return G.IMG[key];
   const ck = key + tint;
@@ -529,11 +541,16 @@ function drawSkinned(c, key, o, dx, dy, size, flip, alpha) {
     c.save(); c.translate(dx, dy); if (flip) { c.translate(size, 0); c.scale(-1, 1); } c.scale(size / 128, size / 128);
     skinLayer(c, o.skin, t, true); c.restore();
   }
-  const im = tinted(key, o && o.tint);
+  const LK = window.Inventory && Inventory.drawLookWorld ? Inventory : null; // [LOOK] saved character Look
+  let im;
+  if (LK && G.IMG[key]) { const base = LK.lookSkinImage(key, G.IMG[key]); im = base === G.IMG[key] ? tinted(key, o && o.tint) : tintLooked(key, base, o && o.tint); }
+  else im = tinted(key, o && o.tint);
+  if (LK) LK.drawLookWorld(c, 'back', dx, dy, size, flip, alpha);
   if (im) {
     if (flip) { c.save(); c.translate(dx + size, dy); c.scale(-1, 1); c.drawImage(im, 0, 0, size, size); c.restore(); }
     else c.drawImage(im, dx, dy, size, size);
   } else { c.fillStyle = (o && o.tint) || '#7ad36a'; c.fillRect(dx + size * 0.25, dy + size * 0.2, size * 0.5, size * 0.75); }
+  if (LK) LK.drawLookWorld(c, 'front', dx, dy, size, flip, alpha);
   if (o && o.skin) {
     c.save(); c.translate(dx, dy); if (flip) { c.translate(size, 0); c.scale(-1, 1); } c.scale(size / 128, size / 128);
     skinLayer(c, o.skin, t, false); c.restore();
@@ -704,7 +721,7 @@ function drawHubPlayer() {
   if (p.dashTimer > 0) {
     for (let i = 1; i <= 3; i++) { drawSkinned(ctx, 'p_jump', outfit, p.x + p.w / 2 - size / 2 - p.dashDir * i * 14, p.y + p.h - size + 4 * PS, size, p.facing < 0, 0.3 / i * 1.5); }
   }
-  drawSkinned(ctx, spriteKey(p), outfit, p.x + p.w / 2 - size / 2, p.y + p.h - size + 4 * PS, size, p.facing < 0);
+  drawSkinned(ctx, spriteKey(p), outfit, p.x + p.w / 2 - size / 2, p.y + p.h - size + 4 * PS, size, p.facing < 0);  if (window.Inventory && Inventory.drawGearOnSprite) Inventory.drawGearOnSprite(ctx, p.x + p.w / 2 - size / 2, p.y + p.h - size + 4 * PS, size, p.facing < 0, { weapon: true }); // [GEARVIS]
 }
 
 function drawTouch() {
@@ -2330,7 +2347,7 @@ function drawTownPlayer() {
     for (let i = 1; i <= 3; i++) drawSkinned(ctx, 'p_jump', outfit, fx - size / 2 - p.dashDir * i * 14, fy - size + 4 * PS, size, p.facing < 0, 0.3 / i * 1.5);
   }
   const key = moving ? (Math.floor(p.anim) % 2 ? 'p_walk_a' : 'p_walk_b') : 'p_idle';
-  drawSkinned(ctx, key, outfit, fx - size / 2, fy - size + 6 * PS + bobY, size, p.facing < 0);
+  drawSkinned(ctx, key, outfit, fx - size / 2, fy - size + 6 * PS + bobY, size, p.facing < 0);  if (window.Inventory && Inventory.drawGearOnSprite) Inventory.drawGearOnSprite(ctx, fx - size / 2, fy - size + 6 * PS + bobY, size, p.facing < 0, { weapon: true }); // [GEARVIS] equipped gear + held weapon
 }
 function drawTownQuestMark() {
   if (!anyQuestReady()) return;
